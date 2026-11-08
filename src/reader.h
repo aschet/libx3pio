@@ -63,8 +63,8 @@ struct x3pio_reader
     size_t valid_size;
     /** The member with the binary points, open while they are read. */
     x3pio_zip_entry *entry;
-    /** The number of rows read. */
-    size_t rows_read;
+    /** The number of points read or skipped. */
+    size_t points_read;
     /** The checksum of the point data read so far. */
     x3pio_md5 hash;
     /** Whether an error in the middle of the points ended the reading. */

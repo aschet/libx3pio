@@ -98,12 +98,11 @@ typedef struct bound
 
 static x3pio_status check_fields(x3pio_writer *writer,
                                  const x3pio_const_fields *from, mode m,
-                                 size_t rows, bound *b)
+                                 size_t columns, size_t rows, bound *b)
 {
     const x3pio_document *d = writer->document;
     const x3pio_const_field *fields[4] = {&from->x, &from->y, &from->z,
                                           &from->valid};
-    const size_t columns = x3pio_document_columns(d);
     bool any = false;
     for (size_t i = 0; i < 4; ++i)
     {
@@ -384,23 +383,29 @@ static x3pio_status write_rows(x3pio_writer *writer,
                           "No file is created, the file is ended, or an "
                           "earlier error ended the writing");
     }
-    const size_t columns = x3pio_document_columns(writer->document);
-    if (points % columns != 0)
-    {
-        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
-                          "A matrix is written in runs of SizeX points along "
-                          "u");
-    }
-    const size_t rows = points / columns;
     if (points > writer->count - writer->written)
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                           "More points than the file has room for");
     }
+    const size_t columns = x3pio_document_columns(writer->document);
+    size_t shape_columns = columns;
+    size_t shape_rows = 1;
+    const bool row_stride =
+        from->x.layout.row_stride != 0 || from->y.layout.row_stride != 0
+        || from->z.layout.row_stride != 0 || from->valid.layout.row_stride != 0;
+    if (points != 0
+        && !x3pio_matrix_shape(columns, writer->written, points, row_stride,
+                               &shape_columns, &shape_rows))
+    {
+        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
+                          "A buffer with a row stride holds whole runs along "
+                          "u of size_x points");
+    }
     bound b;
     x3pio_status status =
-        check_fields(writer, from, m, rows != 0 ? rows : 1, &b);
-    if (status != X3PIO_OK || rows == 0)
+        check_fields(writer, from, m, shape_columns, shape_rows, &b);
+    if (status != X3PIO_OK || points == 0)
     {
         return status;
     }

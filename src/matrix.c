@@ -167,6 +167,21 @@ bool x3pio_matrix_init(x3pio_matrix *matrix, const void *data,
     return matrix->element_stride != 0 && matrix->row_stride != 0;
 }
 
+bool x3pio_matrix_shape(size_t columns, size_t done, size_t points,
+                        bool row_stride, size_t *shape_columns,
+                        size_t *shape_rows)
+{
+    if (points % columns == 0 && done % columns == 0)
+    {
+        *shape_columns = columns;
+        *shape_rows = points / columns;
+        return true;
+    }
+    *shape_columns = points;
+    *shape_rows = 1;
+    return !row_stride;
+}
+
 /* Walks over the elements row after row. `base` is the first element, as the
  * type of the pointer `at_` that the body gets. */
 #define WALK(matrix, base, pointer_type, first, count, body)                   \

@@ -117,7 +117,7 @@ void x3pio_reader_reset(x3pio_reader *reader)
     reader->flag_values = NULL;
     reader->flags = NULL;
     reader->source = (x3pio_zip_source){0};
-    reader->rows_read = 0;
+    reader->points_read = 0;
     reader->failed = false;
     reader->opened = false;
 }

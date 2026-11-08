@@ -11,6 +11,7 @@
 
 #include "document.h"
 #include "matrix.h"
+#include "points_convert.h"
 #include <math.h>
 
 /* The values that are converted at a time. */
@@ -114,6 +115,139 @@ x3pio_status x3pio_encode_values(const x3pio_axis *axis, const void *metres,
         if (status != X3PIO_OK)
         {
             return status;
+        }
+    }
+    return X3PIO_OK;
+}
+
+/* The fields of a decoding of points, checked against the document. */
+typedef struct decoding
+{
+    x3pio_matrix raw[3];
+    x3pio_matrix valid;
+    x3pio_matrix out[3];
+    bool has_raw[3];
+    bool has_valid;
+    bool is_bound[3];
+} decoding;
+
+static bool decoding_valid(const x3pio_document *d,
+                           x3pio_coordinate_system system,
+                           const x3pio_const_fields *raw, size_t first,
+                           size_t points, const x3pio_fields *out, decoding *c)
+{
+    const x3pio_const_field *raws[3] = {&raw->x, &raw->y, &raw->z};
+    const x3pio_field *outs[3] = {&out->x, &out->y, &out->z};
+    size_t total = x3pio_document_point_count(d);
+    if ((unsigned)system > (unsigned)X3PIO_COORDINATES_GLOBAL || first > total
+        || points > total - first || out->valid.data != NULL || points == 0)
+    {
+        return false;
+    }
+    bool any = false;
+    for (size_t k = 0; k < 3; ++k)
+    {
+        const x3pio_axis *axis = &d->axes[k];
+        const bool stored = axis->type == X3PIO_AXIS_ABSOLUTE;
+        c->is_bound[k] = outs[k]->data != NULL;
+        c->has_raw[k] = raws[k]->data != NULL;
+        any = any || c->is_bound[k];
+        /* The rotation couples the axes, so a global point needs them all. */
+        if (system == X3PIO_COORDINATES_GLOBAL && !c->is_bound[k])
+        {
+            return false;
+        }
+        /* The numbers of a stored axis are needed for its coordinates, and an
+         * axis that the file does not store has none. */
+        if ((c->is_bound[k] && stored && !c->has_raw[k])
+            || (c->has_raw[k]
+                && (!stored || raws[k]->layout.type != axis->storage)))
+        {
+            return false;
+        }
+        if (c->is_bound[k]
+            && (!metres_type(outs[k]->layout.type)
+                || !x3pio_matrix_init(&c->out[k], outs[k]->data,
+                                      &outs[k]->layout, points, 1, true)))
+        {
+            return false;
+        }
+        if (c->has_raw[k]
+            && !x3pio_matrix_init(&c->raw[k], raws[k]->data, &raws[k]->layout,
+                                  points, 1, false))
+        {
+            return false;
+        }
+    }
+    c->has_valid = raw->valid.data != NULL;
+    return any
+           && (!c->has_valid
+               || (raw->valid.layout.type == X3PIO_TYPE_UINT8
+                   && x3pio_matrix_init(&c->valid, raw->valid.data,
+                                        &raw->valid.layout, points, 1, false)));
+}
+
+x3pio_status x3pio_decode_points(const x3pio_document *document,
+                                 x3pio_coordinate_system system,
+                                 const x3pio_const_fields *raw, size_t first,
+                                 size_t points, const x3pio_fields *out)
+{
+    decoding c;
+    if (document == NULL || raw == NULL || out == NULL
+        || !decoding_valid(document, system, raw, first, points, out, &c))
+    {
+        return points == 0 && document != NULL && raw != NULL && out != NULL
+                   ? X3PIO_OK
+                   : X3PIO_ERR_ARGUMENT;
+    }
+    static const x3pio_points_mode modes[] = {
+        X3PIO_MODE_POINTS, X3PIO_MODE_TRANSLATED, X3PIO_MODE_GLOBAL};
+    double stored[3][BLOCK];
+    double metres[3][BLOCK];
+    double mask[BLOCK];
+    double *stored_in[3] = {stored[0], stored[1], stored[2]};
+    double *metres_out[3] = {metres[0], metres[1], metres[2]};
+    unsigned char flags[BLOCK];
+    for (size_t at = 0; at < points; at += BLOCK)
+    {
+        const size_t n = points - at < BLOCK ? points - at : BLOCK;
+        memset(flags, 1, n);
+        if (c.has_valid)
+        {
+            x3pio_matrix_load(&c.valid, at, mask, n);
+            for (size_t i = 0; i < n; ++i)
+            {
+                flags[i] = (unsigned char)(mask[i] != 0.0 ? 1 : 0);
+            }
+        }
+        for (size_t k = 0; k < 3; ++k)
+        {
+            if (!c.has_raw[k])
+            {
+                continue;
+            }
+            x3pio_matrix_load(&c.raw[k], at, stored[k], n);
+            /* A point with a coordinate that is not a number is missing. */
+            for (size_t i = 0; i < n; ++i)
+            {
+                if (!isfinite(stored[k][i]))
+                {
+                    flags[i] = 0;
+                }
+            }
+        }
+        x3pio_points_convert(document, modes[system], c.is_bound, stored_in,
+                             flags, metres_out, first + at, n);
+        for (size_t k = 0; k < 3; ++k)
+        {
+            if (!c.is_bound[k])
+            {
+                continue;
+            }
+            if (x3pio_matrix_store(&c.out[k], at, metres[k], n) != X3PIO_OK)
+            {
+                return X3PIO_ERR_RANGE;
+            }
         }
     }
     return X3PIO_OK;

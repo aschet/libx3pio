@@ -20,6 +20,8 @@
 
 /** @example coordinates.c */
 
+/** @example align.c */
+
 /** @example vendor_files.c */
 
 /** @example write_memory.c */

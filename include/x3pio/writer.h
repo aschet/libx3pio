@@ -172,8 +172,10 @@ X3PIO_API x3pio_status x3pio_writer_memory(const x3pio_writer *writer,
  *
  * Each field that is bound holds `points` values, in the order of the file and
  * in the byte order of the machine: u is the fastest index, v the second and w,
- * the layer, the slowest. A list of points takes any number of points. A matrix
- * is written in whole runs along u, so `points` is a multiple of `size_x`. The
+ * the layer, the slowest. Any number of points can be written in a call. A
+ * buffer with a row stride holds whole runs along u, so `points` and the number
+ * of points written before are multiples of `size_x`; a buffer without one,
+ * such as the member of an array of structures, holds any part of a run. The
  * buffer lies in memory as its layout specifies, and the type of the layout has
  * to be the type in which the file stores the axis, as for x3pio_read_data().
  * The numbers are written as they are.
@@ -193,10 +195,10 @@ X3PIO_API x3pio_status x3pio_writer_memory(const x3pio_writer *writer,
  * @param[in] from The buffers to write.
  * @param points The number of 3-d points to write.
  * @retval X3PIO_ERR_ARGUMENT A pointer is null, no field is bound, `points`
- * exceeds the points remaining or is not a multiple of `size_x` for a matrix,
- * the type or the strides of a layout are invalid, an axis that the file stores
- * is not bound or one that it does not is, a point of a cloud was not measured,
- * or the increment is not set.
+ * exceeds the points remaining, a buffer with a row stride does not hold whole
+ * runs along u, the type or the strides of a layout are invalid, an axis that
+ * the file stores is not bound or one that it does not is, a point of a cloud
+ * was not measured, or the increment is not set.
  * @retval X3PIO_ERR_STATE No file is created, or an earlier error ended the
  * writing.
  * @retval X3PIO_ERR_IO The file or the container could not be written.

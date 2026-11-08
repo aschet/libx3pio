@@ -76,10 +76,11 @@ x3pio_status x3pio_encode_samples(x3pio_type type, const double *values,
             {
                 return X3PIO_ERR_RANGE;
             }
-            x3pio_store_float(p, (float)value);
+            /* The standard prefers the quiet NaN to the other NaNs. */
+            x3pio_store_float(p, isnan(value) ? NAN : (float)value);
             break;
         case X3PIO_TYPE_DOUBLE:
-            x3pio_store_double(p, value);
+            x3pio_store_double(p, isnan(value) ? (double)NAN : value);
             break;
         default:
             return X3PIO_ERR_ARGUMENT;

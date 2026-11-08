@@ -144,8 +144,10 @@ x3pio_reader_document(const x3pio_reader *reader);
  * Each field that is bound receives `points` values, in the order of the file,
  * in the byte order of the machine and without conversion. The order is that
  * of the standard: u is the fastest index, v the second and w, the layer, the
- * slowest. A list of points takes any number of points. A matrix is read in
- * whole runs along u, so `points` is a multiple of `size_x`.
+ * slowest. Any number of points can be read in a call. A buffer with a row
+ * stride takes whole runs along u, so `points` and the number of points read
+ * before are multiples of `size_x`; a buffer without one, such as the member of
+ * an array of structures, takes any part of a run.
  *
  * The buffer lies in memory as its layout specifies, and the type of the layout
  * has to be the type in which the file stores the axis. With n the size along
@@ -169,9 +171,9 @@ x3pio_reader_document(const x3pio_reader *reader);
  * @param[in] into The buffers to fill.
  * @param points The number of 3-d points to read.
  * @retval X3PIO_ERR_ARGUMENT A pointer is null, no field is bound, `points`
- * exceeds the points remaining or is not a multiple of `size_x` for a matrix,
- * the type or the strides of a layout are invalid, or an axis that the file
- * does not store is bound.
+ * exceeds the points remaining, a buffer with a row stride does not take whole
+ * runs along u, the type or the strides of a layout are invalid, or an axis
+ * that the file does not store is bound.
  * @retval X3PIO_ERR_STATE No file is open, or an earlier error ended the
  * reading.
  * @retval X3PIO_ERR_IO The file could not be read.
@@ -236,6 +238,19 @@ X3PIO_API x3pio_status x3pio_read_points_in(x3pio_reader *reader,
                                             x3pio_coordinate_system system,
                                             const x3pio_fields *into,
                                             size_t points);
+
+/**
+ * Skips the next points without delivering them, for example the layers of a
+ * file that the program does not want. The data is read and checked as if it
+ * was delivered, so skipping costs the time of reading and no buffer.
+ *
+ * @param[in,out] reader The reader.
+ * @param points The number of 3-d points to skip.
+ * @retval X3PIO_ERR_ARGUMENT `reader` is null or `points` exceeds the points
+ * remaining.
+ * @return Otherwise the errors of x3pio_read_data().
+ */
+X3PIO_API x3pio_status x3pio_skip_points(x3pio_reader *reader, size_t points);
 
 /**
  * Reads the z coordinates of all points in metres into a buffer that lies in

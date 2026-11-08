@@ -11,6 +11,7 @@
 
 #include "allocate.h"
 #include "matrix.h"
+#include "points_convert.h"
 #include "reader.h"
 #include "samples.h"
 #include "text.h"
@@ -191,30 +192,22 @@ typedef struct bound
     bool is_bound[4];
 } bound;
 
-typedef enum mode
-{
-    MODE_DATA,
-    MODE_POINTS,
-    MODE_TRANSLATED,
-    MODE_GLOBAL
-} mode;
-
 static bool metres_type(x3pio_type type)
 {
     return type == X3PIO_TYPE_FLOAT || type == X3PIO_TYPE_DOUBLE;
 }
 
 static x3pio_status check_fields(x3pio_reader *reader, const x3pio_fields *into,
-                                 mode m, size_t rows, bound *b)
+                                 x3pio_points_mode m, size_t columns,
+                                 size_t rows, bound *b)
 {
     const x3pio_document *d = reader->document;
     const x3pio_field *fields[4] = {&into->x, &into->y, &into->z, &into->valid};
-    const size_t columns = x3pio_document_columns(d);
     bool any = false;
     for (size_t i = 0; i < 4; ++i)
     {
         b->is_bound[i] = fields[i]->data != NULL;
-        if (m == MODE_GLOBAL && i < 3 && !b->is_bound[i])
+        if (m == X3PIO_MODE_GLOBAL && i < 3 && !b->is_bound[i])
         {
             return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
                               "The rotation of the transformation couples the "
@@ -228,26 +221,27 @@ static x3pio_status check_fields(x3pio_reader *reader, const x3pio_fields *into,
         if (i < 3)
         {
             const x3pio_axis *axis = &d->axes[i];
-            if (m == MODE_DATA && axis->type != X3PIO_AXIS_ABSOLUTE)
+            if (m == X3PIO_MODE_DATA && axis->type != X3PIO_AXIS_ABSOLUTE)
             {
                 return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
                                   "An axis that the file does not store cannot "
                                   "be bound");
             }
-            const bool type_ok = m == MODE_DATA
+            const bool type_ok = m == X3PIO_MODE_DATA
                                      ? fields[i]->layout.type == axis->storage
                                      : metres_type(fields[i]->layout.type);
             if (!type_ok)
             {
                 return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
-                                  m == MODE_DATA
+                                  m == X3PIO_MODE_DATA
                                       ? "The type of a layout is not the type "
                                         "in which the file stores the axis"
                                       : "The type of a layout is not float or "
                                         "double");
             }
         }
-        else if (m != MODE_DATA || fields[i]->layout.type != X3PIO_TYPE_UINT8)
+        else if (m != X3PIO_MODE_DATA
+                 || fields[i]->layout.type != X3PIO_TYPE_UINT8)
         {
             return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
                               "The mask of the points is read as bytes by "
@@ -269,119 +263,99 @@ static x3pio_status check_fields(x3pio_reader *reader, const x3pio_fields *into,
     return X3PIO_OK;
 }
 
-/* Turns the decoded values of a chunk into what the call asks for. */
-static void convert(x3pio_reader *reader, const bound *b, mode m, size_t first,
-                    size_t n)
+/* Whether a buffer of the call has a row stride. */
+static bool has_row_stride(const x3pio_fields *into)
 {
-    const x3pio_document *d = reader->document;
-    for (size_t k = 0; k < 3; ++k)
-    {
-        if (!b->is_bound[k])
-        {
-            continue;
-        }
-        double *out = reader->values[k];
-        const x3pio_axis *axis = &d->axes[k];
-        if (m == MODE_DATA)
-        {
-            /* The numbers of the file, as they are. */
-            memcpy(out, reader->raw[k], n * sizeof *out);
-        }
-        else if (axis->type == X3PIO_AXIS_ABSOLUTE)
-        {
-            const double *raw = reader->raw[k];
-            for (size_t i = 0; i < n; ++i)
-            {
-                out[i] = reader->flags[i] != 0 ? raw[i] * axis->increment : NAN;
-            }
-        }
-        else
-        {
-            for (size_t i = 0; i < n; ++i)
-            {
-                const size_t at = first + i;
-                const size_t index =
-                    k == 0 ? at % d->dims.size_x
-                           : (at / d->dims.size_x) % d->dims.size_y;
-                out[i] = (double)index * axis->increment;
-            }
-        }
-    }
-    if (m == MODE_TRANSLATED)
-    {
-        for (size_t k = 0; k < 3; ++k)
-        {
-            for (size_t i = 0; b->is_bound[k] && i < n; ++i)
-            {
-                reader->values[k][i] += d->transformation.offset[k];
-            }
-        }
-    }
-    if (m == MODE_GLOBAL)
-    {
-        /* The transformation acts on a whole point, and a point that was not
-         * measured has no place. */
-        for (size_t i = 0; i < n; ++i)
-        {
-            double view[3] = {reader->values[0][i], reader->values[1][i],
-                              reader->values[2][i]};
-            double global[3] = {NAN, NAN, NAN};
-            if (reader->flags[i] != 0)
-            {
-                x3pio_transformation_to_global(&d->transformation, view,
-                                               global);
-            }
-            for (size_t k = 0; k < 3; ++k)
-            {
-                reader->values[k][i] = global[k];
-            }
-        }
-    }
+    return into->x.layout.row_stride != 0 || into->y.layout.row_stride != 0
+           || into->z.layout.row_stride != 0
+           || into->valid.layout.row_stride != 0;
 }
 
-static x3pio_status read_rows(x3pio_reader *reader, const x3pio_fields *into,
-                              size_t points, mode m)
+/* The checks that every call of reading has to pass. */
+static x3pio_status require_reading(x3pio_reader *reader, size_t points)
 {
-    if (reader == NULL || into == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
     if (!reader->opened || reader->failed)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_STATE,
                           reader->opened ? "An earlier error ended the reading"
                                          : "No file is open");
     }
-    const size_t columns = x3pio_document_columns(reader->document);
-    if (points % columns != 0)
-    {
-        return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
-                          "A matrix is read in runs of SizeX points along u");
-    }
-    const size_t rows = points / columns;
-    const size_t total_rows = x3pio_document_rows(reader->document);
-    if (rows > total_rows - reader->rows_read)
+    const size_t total = x3pio_document_point_count(reader->document);
+    if (points > total - reader->points_read)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
                           "More points than the file has left");
     }
-    bound b;
-    x3pio_status status =
-        check_fields(reader, into, m, rows != 0 ? rows : 1, &b);
-    if (status != X3PIO_OK || rows == 0)
+    return X3PIO_OK;
+}
+
+/* Counts points as read, and checks the data after the last of them. */
+static x3pio_status advance(x3pio_reader *reader, size_t points)
+{
+    reader->points_read += points;
+    if (reader->points_read != x3pio_document_point_count(reader->document))
+    {
+        return X3PIO_OK;
+    }
+    /* The checksum of the zip file, and the one of main.xml. */
+    x3pio_status status = X3PIO_OK;
+    if (reader->entry != NULL)
+    {
+        status = x3pio_zip_entry_finish(reader->entry, &reader->message);
+        reader->entry = NULL;
+    }
+    if (status == X3PIO_OK)
+    {
+        status = finish_points(reader);
+    }
+    if (status != X3PIO_OK)
+    {
+        reader->failed = true;
+    }
+    return status;
+}
+
+static x3pio_status read_rows(x3pio_reader *reader, const x3pio_fields *into,
+                              size_t points, x3pio_points_mode m)
+{
+    if (reader == NULL || into == NULL)
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    x3pio_status status = require_reading(reader, points);
+    if (status != X3PIO_OK)
     {
         return status;
     }
-    const size_t first_point = reader->rows_read * columns;
-    const size_t count = points;
-    for (size_t done = 0; done < count; done += reader->chunk)
+    const size_t columns = x3pio_document_columns(reader->document);
+    size_t shape_columns = columns;
+    size_t shape_rows = 1;
+    if (points != 0
+        && !x3pio_matrix_shape(columns, reader->points_read, points,
+                               has_row_stride(into), &shape_columns,
+                               &shape_rows))
+    {
+        return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
+                          "A buffer with a row stride takes whole runs along "
+                          "u of size_x points");
+    }
+    bound b;
+    status = check_fields(reader, into, m, shape_columns, shape_rows, &b);
+    if (status != X3PIO_OK || points == 0)
+    {
+        return status;
+    }
+    const size_t first_point = reader->points_read;
+    for (size_t done = 0; done < points; done += reader->chunk)
     {
         const size_t n =
-            count - done < reader->chunk ? count - done : reader->chunk;
+            points - done < reader->chunk ? points - done : reader->chunk;
         status = decode(reader, first_point + done, n);
         if (status == X3PIO_OK)
         {
-            convert(reader, &b, m, first_point + done, n);
+            x3pio_points_convert(reader->document, m, b.is_bound, reader->raw,
+                                 reader->flags, reader->values,
+                                 first_point + done, n);
             for (size_t k = 0; k < 3 && status == X3PIO_OK; ++k)
             {
                 if (b.is_bound[k])
@@ -412,37 +386,45 @@ static x3pio_status read_rows(x3pio_reader *reader, const x3pio_fields *into,
             return status;
         }
     }
-    reader->rows_read += rows;
-    if (reader->rows_read == total_rows)
+    return advance(reader, points);
+}
+
+x3pio_status x3pio_skip_points(x3pio_reader *reader, size_t points)
+{
+    if (reader == NULL)
     {
-        /* The checksum of the zip file, and the one of main.xml. */
-        if (reader->entry != NULL)
-        {
-            status = x3pio_zip_entry_finish(reader->entry, &reader->message);
-            reader->entry = NULL;
-        }
-        if (status == X3PIO_OK)
-        {
-            status = finish_points(reader);
-        }
+        return X3PIO_ERR_ARGUMENT;
+    }
+    x3pio_status status = require_reading(reader, points);
+    if (status != X3PIO_OK || points == 0)
+    {
+        return status;
+    }
+    const size_t first_point = reader->points_read;
+    for (size_t done = 0; done < points; done += reader->chunk)
+    {
+        const size_t n =
+            points - done < reader->chunk ? points - done : reader->chunk;
+        status = decode(reader, first_point + done, n);
         if (status != X3PIO_OK)
         {
             reader->failed = true;
+            return status;
         }
     }
-    return status;
+    return advance(reader, points);
 }
 
 x3pio_status x3pio_read_data(x3pio_reader *reader, const x3pio_fields *into,
                              size_t points)
 {
-    return read_rows(reader, into, points, MODE_DATA);
+    return read_rows(reader, into, points, X3PIO_MODE_DATA);
 }
 
 x3pio_status x3pio_read_points(x3pio_reader *reader, const x3pio_fields *into,
                                size_t points)
 {
-    return read_rows(reader, into, points, MODE_POINTS);
+    return read_rows(reader, into, points, X3PIO_MODE_POINTS);
 }
 
 x3pio_status x3pio_read_points_in(x3pio_reader *reader,
@@ -452,11 +434,11 @@ x3pio_status x3pio_read_points_in(x3pio_reader *reader,
     switch (system)
     {
     case X3PIO_COORDINATES_VIEW:
-        return read_rows(reader, into, points, MODE_POINTS);
+        return read_rows(reader, into, points, X3PIO_MODE_POINTS);
     case X3PIO_COORDINATES_VIEW_OFFSET:
-        return read_rows(reader, into, points, MODE_TRANSLATED);
+        return read_rows(reader, into, points, X3PIO_MODE_TRANSLATED);
     case X3PIO_COORDINATES_GLOBAL:
-        return read_rows(reader, into, points, MODE_GLOBAL);
+        return read_rows(reader, into, points, X3PIO_MODE_GLOBAL);
     }
     return reader != NULL ? x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
                                        "The coordinate system is not defined")
@@ -470,7 +452,7 @@ x3pio_status x3pio_read_z(x3pio_reader *reader, const x3pio_layout *layout,
     {
         return X3PIO_ERR_ARGUMENT;
     }
-    if (reader->opened && !reader->failed && reader->rows_read != 0)
+    if (reader->opened && !reader->failed && reader->points_read != 0)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_STATE,
                           "Points were read already");
@@ -479,5 +461,6 @@ x3pio_status x3pio_read_z(x3pio_reader *reader, const x3pio_layout *layout,
     x3pio_fields_init(&into);
     into.z = (x3pio_field){dst, *layout};
     return read_rows(reader, &into,
-                     x3pio_document_point_count(reader->document), MODE_POINTS);
+                     x3pio_document_point_count(reader->document),
+                     X3PIO_MODE_POINTS);
 }

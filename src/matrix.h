@@ -58,6 +58,26 @@ bool x3pio_matrix_init(x3pio_matrix *matrix, const void *data,
                        bool writable);
 
 /**
+ * Determines how the points of a call lie in the buffers: in whole runs along
+ * u, as the matrix of the file has them, or flat, as one run. A call that
+ * begins and ends at a run is whole runs, and its buffers may have any row
+ * stride. Any other call takes points from the middle of a run, which only
+ * buffers without a row stride can hold, the elements following each other at
+ * their element stride.
+ *
+ * @param columns The size along u of the file; 1 for a list.
+ * @param done The number of points that earlier calls transferred.
+ * @param points The number of points of the call.
+ * @param row_stride Whether a buffer of the call has a row stride.
+ * @param[out] shape_columns Receives the columns for x3pio_matrix_init().
+ * @param[out] shape_rows Receives the rows for x3pio_matrix_init().
+ * @return False if the call takes part of a run and a buffer has a row stride.
+ */
+bool x3pio_matrix_shape(size_t columns, size_t done, size_t points,
+                        bool row_stride, size_t *shape_columns,
+                        size_t *shape_rows);
+
+/**
  * Reads elements of a matrix, from the point `first` counted along the rows,
  * and converts them to doubles.
  *

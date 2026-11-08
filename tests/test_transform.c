@@ -1,0 +1,473 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Thomas Ascher <thomas.ascher@gmx.at>
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+/* Transformations as a measurement procedure uses them: the pose of a sensor
+ * in the machine and the alignment of the part are composed and set before the
+ * measurement, the points arrive in the part system and are stored in the
+ * system of the view, and a later alignment moves the points without a change
+ * of the stored numbers. */
+
+#include "helpers.h"
+
+#include <x3pio/convert.h>
+
+#include <math.h>
+#include <string.h>
+
+#define PI 3.14159265358979323846
+
+static void check_transformation(const x3pio_transformation *t,
+                                 const x3pio_transformation *expected,
+                                 double tolerance)
+{
+    for (size_t i = 0; i < 9; ++i)
+    {
+        CHECK_NEAR(t->rotation[i], expected->rotation[i], tolerance);
+    }
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK_NEAR(t->offset[i], expected->offset[i], tolerance);
+    }
+}
+
+static x3pio_transformation turned(double ax, double ay, double az,
+                                   double angle)
+{
+    const double axis[3] = {ax, ay, az};
+    x3pio_transformation t;
+    CHECK_OK(x3pio_transformation_from_axis_angle(axis, angle, &t));
+    return t;
+}
+
+static x3pio_transformation pose(double ax, double ay, double az, double angle,
+                                 double x, double y, double z)
+{
+    x3pio_transformation t = turned(ax, ay, az, angle);
+    t.offset[0] = x;
+    t.offset[1] = y;
+    t.offset[2] = z;
+    return t;
+}
+
+static void test_validity(void)
+{
+    const char *why = "";
+    const x3pio_transformation identity = x3pio_transformation_identity();
+    CHECK(x3pio_transformation_is_valid(&identity, &why));
+    CHECK(x3pio_transformation_is_valid(&identity, NULL));
+    CHECK(!x3pio_transformation_is_valid(NULL, &why));
+
+    x3pio_transformation mirror = identity;
+    mirror.rotation[0] = -1.0;
+    CHECK(!x3pio_transformation_is_valid(&mirror, &why));
+    CHECK(why[0] != '\0');
+    x3pio_transformation scaled = identity;
+    scaled.rotation[4] = 1.1;
+    CHECK(!x3pio_transformation_is_valid(&scaled, NULL));
+    x3pio_transformation far = identity;
+    far.offset[2] = INFINITY;
+    CHECK(!x3pio_transformation_is_valid(&far, NULL));
+    x3pio_transformation not_a_number = identity;
+    not_a_number.rotation[1] = NAN;
+    CHECK(!x3pio_transformation_is_valid(&not_a_number, NULL));
+}
+
+static void test_axis_angle(void)
+{
+    /* A quarter turn about z takes x to y, counterclockwise seen from +z. */
+    const x3pio_transformation quarter = turned(0, 0, 1, PI / 2);
+    const double x[3] = {1, 0, 0};
+    double g[3];
+    x3pio_transformation_to_global(&quarter, x, g);
+    CHECK_NEAR(g[0], 0.0, 1e-15);
+    CHECK_NEAR(g[1], 1.0, 1e-15);
+    CHECK_NEAR(g[2], 0.0, 1e-15);
+    CHECK(x3pio_transformation_is_valid(&quarter, NULL));
+    CHECK(x3pio_transformation_has_rotation(&quarter));
+
+    /* The axis needs no unit length, and any direction is a rotation. */
+    const x3pio_transformation skew = turned(1, 2, -3, 0.7);
+    CHECK(x3pio_transformation_is_valid(&skew, NULL));
+    const x3pio_transformation unit =
+        turned(1 / sqrt(14), 2 / sqrt(14), -3 / sqrt(14), 0.7);
+    check_transformation(&skew, &unit, 1e-15);
+
+    const double zero[3] = {0, 0, 0};
+    const double nan_axis[3] = {NAN, 0, 1};
+    const double z[3] = {0, 0, 1};
+    x3pio_transformation t;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_axis_angle(zero, 1.0, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_axis_angle(nan_axis, 1.0, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_axis_angle(z, NAN, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_axis_angle(NULL, 1.0, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_axis_angle(z, 1.0, NULL));
+}
+
+static void test_compose_and_invert(void)
+{
+    const x3pio_transformation a = pose(1, 0, 0, 0.4, 0.5, -0.2, 0.1);
+    const x3pio_transformation b = pose(0, 1, 1, -1.1, 0.01, 0.02, 0.03);
+    const x3pio_transformation c = pose(0, 0, 1, 2.0, -3, 4, 5);
+
+    /* The inner transformation is applied first. */
+    x3pio_transformation ab;
+    CHECK_OK(x3pio_transformation_compose(&a, &b, &ab));
+    const double p[3] = {0.3, -0.7, 0.9};
+    double inner[3];
+    double stepwise[3];
+    double at_once[3];
+    x3pio_transformation_to_global(&b, p, inner);
+    x3pio_transformation_to_global(&a, inner, stepwise);
+    x3pio_transformation_to_global(&ab, p, at_once);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK_NEAR(at_once[i], stepwise[i], 1e-14);
+    }
+    CHECK(x3pio_transformation_is_valid(&ab, NULL));
+
+    /* Composition is associative. */
+    x3pio_transformation bc;
+    x3pio_transformation left;
+    x3pio_transformation right;
+    CHECK_OK(x3pio_transformation_compose(&b, &c, &bc));
+    CHECK_OK(x3pio_transformation_compose(&a, &bc, &right));
+    CHECK_OK(x3pio_transformation_compose(&ab, &c, &left));
+    check_transformation(&left, &right, 1e-13);
+
+    /* The inverse undoes a transformation, and the result may be an argument.
+     */
+    x3pio_transformation inverse;
+    CHECK_OK(x3pio_transformation_invert(&a, &inverse));
+    x3pio_transformation unit;
+    CHECK_OK(x3pio_transformation_compose(&inverse, &a, &unit));
+    const x3pio_transformation identity = x3pio_transformation_identity();
+    check_transformation(&unit, &identity, 1e-14);
+    double moved[3];
+    double back[3];
+    x3pio_transformation_to_global(&a, p, moved);
+    x3pio_transformation_to_global(&inverse, moved, back);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK_NEAR(back[i], p[i], 1e-14);
+    }
+    x3pio_transformation again = a;
+    CHECK_OK(x3pio_transformation_invert(&again, &again));
+    check_transformation(&again, &inverse, 0.0);
+    x3pio_transformation twice = a;
+    CHECK_OK(x3pio_transformation_compose(&twice, &twice, &twice));
+    x3pio_transformation square;
+    CHECK_OK(x3pio_transformation_compose(&a, &a, &square));
+    check_transformation(&twice, &square, 0.0);
+
+    x3pio_transformation invalid = identity;
+    invalid.rotation[8] = -1.0;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_invert(&invalid, &inverse));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_invert(NULL, &inverse));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_invert(&a, NULL));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_compose(NULL, &a, &inverse));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_compose(&a, NULL, &inverse));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_compose(&a, &a, NULL));
+}
+
+static void test_matrix(void)
+{
+    const x3pio_transformation t = pose(0.3, -0.2, 1, 0.9, 10, 20, 30);
+    double m[16];
+    x3pio_transformation_to_matrix(&t, m);
+    CHECK(m[3] == 10 && m[7] == 20 && m[11] == 30);
+    CHECK(m[12] == 0 && m[13] == 0 && m[14] == 0 && m[15] == 1);
+    CHECK(m[0] == t.rotation[0] && m[5] == t.rotation[4]
+          && m[10] == t.rotation[8] && m[4] == t.rotation[3]);
+    x3pio_transformation back;
+    CHECK_OK(x3pio_transformation_from_matrix(m, &back));
+    check_transformation(&back, &t, 0.0);
+
+    double bad[16];
+    memcpy(bad, m, sizeof bad);
+    bad[15] = 2.0;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_matrix(bad, &back));
+    memcpy(bad, m, sizeof bad);
+    bad[12] = 0.5;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_matrix(bad, &back));
+    memcpy(bad, m, sizeof bad);
+    bad[0] *= 2.0; /* scales */
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_matrix(bad, &back));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_matrix(NULL, &back));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_matrix(m, NULL));
+}
+
+static void test_frame(void)
+{
+    x3pio_transformation t;
+    const double origin[3] = {1, 2, 3};
+    const double along_x[3] = {1, 0, 0};
+    const double along_y[3] = {0, 1, 0};
+    CHECK_OK(x3pio_transformation_from_frame(origin, along_x, along_y, &t));
+    x3pio_transformation expected = x3pio_transformation_identity();
+    expected.offset[0] = 1;
+    expected.offset[1] = 2;
+    expected.offset[2] = 3;
+    check_transformation(&t, &expected, 0.0);
+
+    /* The x axis along y, and the plane towards -x: a quarter turn about z. */
+    const double up[3] = {0, 5, 0};
+    const double left[3] = {-2, 0, 0};
+    CHECK_OK(x3pio_transformation_from_frame(origin, up, left, &t));
+    const x3pio_transformation quarter = pose(0, 0, 1, PI / 2, 1, 2, 3);
+    check_transformation(&t, &quarter, 1e-15);
+    CHECK(x3pio_transformation_is_valid(&t, NULL));
+
+    /* The vector of the plane need not be perpendicular: the y axis is. */
+    const double slanted[3] = {1, 2, 0};
+    CHECK_OK(x3pio_transformation_from_frame(origin, along_x, slanted, &t));
+    CHECK_NEAR(t.rotation[1], 0.0, 1e-15);
+    CHECK_NEAR(t.rotation[4], 1.0, 1e-15);
+    CHECK_NEAR(t.rotation[8], 1.0, 1e-15);
+
+    /* A frame of a tilted plane is a rotation too. */
+    const double tilted_x[3] = {1, 1, 0};
+    const double tilted_plane[3] = {0, 0.3, 1};
+    CHECK_OK(
+        x3pio_transformation_from_frame(origin, tilted_x, tilted_plane, &t));
+    CHECK(x3pio_transformation_is_valid(&t, NULL));
+
+    const double zero[3] = {0, 0, 0};
+    const double parallel[3] = {-3, 0, 0};
+    const double nan_vector[3] = {NAN, 0, 0};
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_frame(origin, zero, along_y, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_frame(
+                                         origin, along_x, parallel, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_frame(origin, along_x, zero, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_frame(
+                                         origin, nan_vector, along_y, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_frame(NULL, along_x, along_y, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_frame(
+                                         origin, along_x, along_y, NULL));
+}
+
+static void test_document(void)
+{
+    x3pio_document *d = NULL;
+    CHECK_OK(x3pio_document_create(&d));
+    const x3pio_transformation first = pose(1, 0, 0, 0.3, 0.1, 0.2, 0.3);
+    const x3pio_transformation by = pose(0, 0, 1, 1.2, -1, 2, -3);
+    CHECK_OK(x3pio_document_set_transformation(d, &first));
+    CHECK_OK(x3pio_document_transform(d, &by));
+    x3pio_transformation expected;
+    CHECK_OK(x3pio_transformation_compose(&by, &first, &expected));
+    const x3pio_transformation now = x3pio_document_transformation(d);
+    check_transformation(&now, &expected, 0.0);
+
+    /* A transformation that is not a rotation changes nothing. */
+    x3pio_transformation mirror = x3pio_transformation_identity();
+    mirror.rotation[0] = -1.0;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_document_transform(d, &mirror));
+    const x3pio_transformation unchanged = x3pio_document_transformation(d);
+    check_transformation(&unchanged, &expected, 0.0);
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_document_transform(NULL, &by));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_document_transform(d, NULL));
+    x3pio_document_free(d);
+}
+
+enum
+{
+    COLUMNS = 6,
+    ROWS = 5,
+    COUNT = COLUMNS * ROWS
+};
+
+/* The points of a patch in the view system of the sensor: a grid of 1 mm with a
+ * curved surface. */
+static void patch_in_view(double *x, double *y, double *z)
+{
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        const size_t u = i % COLUMNS;
+        const size_t v = i / COLUMNS;
+        x[i] = (double)u * 1e-3;
+        y[i] = (double)v * 1e-3;
+        z[i] = 2e-5 * sin(0.7 * (double)i);
+    }
+}
+
+static x3pio_document *patch_document(const x3pio_transformation *t)
+{
+    x3pio_document *d = NULL;
+    CHECK_OK(x3pio_document_create(&d));
+    CHECK_OK(x3pio_document_set_feature_surface(d, COLUMNS, ROWS, 1e-3, 1e-3,
+                                                X3PIO_TYPE_DOUBLE, 1.0, 1));
+    CHECK_OK(x3pio_document_set_transformation(d, t));
+    return d;
+}
+
+/* A sensor on a machine, a part on the table: the pose of the sensor in the
+ * machine, and the alignment of the part in the machine, which a measurement
+ * program sets before the first point. The patch lies in the part system. */
+static void test_measurement(void)
+{
+    const x3pio_transformation sensor_in_machine =
+        pose(0, 1, 0, 0.35, 412.5e-3, 180.25e-3, 95.0e-3);
+    const x3pio_transformation part_in_machine =
+        pose(0, 0, 1, -0.6, 400.0e-3, 150.0e-3, 80.0e-3);
+    x3pio_transformation machine_in_part;
+    CHECK_OK(x3pio_transformation_invert(&part_in_machine, &machine_in_part));
+    x3pio_transformation sensor_in_part;
+    CHECK_OK(x3pio_transformation_compose(&machine_in_part, &sensor_in_machine,
+                                          &sensor_in_part));
+
+    double vx[COUNT];
+    double vy[COUNT];
+    double vz[COUNT];
+    patch_in_view(vx, vy, vz);
+    double gx[COUNT];
+    double gy[COUNT];
+    double gz[COUNT];
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        const double view[3] = {vx[i], vy[i], vz[i]};
+        double global[3];
+        x3pio_transformation_to_global(&sensor_in_part, view, global);
+        gx[i] = global[0];
+        gy[i] = global[1];
+        gz[i] = global[2];
+    }
+
+    /* The points arrive in the part system; the file stores the view. */
+    x3pio_document *d = patch_document(&sensor_in_part);
+    x3pio_writer *writer = NULL;
+    CHECK_OK(x3pio_writer_create(&writer));
+    x3pio_buffer bytes;
+    x3pio_buffer_init(&bytes);
+    CHECK_OK(create_in_buffer(writer, d, &bytes));
+    x3pio_const_fields from;
+    x3pio_const_fields_init(&from);
+    const x3pio_layout *packed = x3pio_layout_packed(X3PIO_TYPE_DOUBLE);
+    from.x = (x3pio_const_field){gx, *packed};
+    from.y = (x3pio_const_field){gy, *packed};
+    from.z = (x3pio_const_field){gz, *packed};
+    CHECK_OK(
+        x3pio_write_points_in(writer, X3PIO_COORDINATES_GLOBAL, &from, COUNT));
+    CHECK_OK(x3pio_end_file(writer));
+    x3pio_writer_free(writer);
+
+    /* The view is what the sensor measured, the global points are the input. */
+    x3pio_reader *reader = NULL;
+    CHECK_OK(x3pio_reader_create(&reader));
+    CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
+    double rx[COUNT];
+    double ry[COUNT];
+    double rz[COUNT];
+    x3pio_fields into;
+    x3pio_fields_init(&into);
+    into.x = (x3pio_field){rx, *packed};
+    into.y = (x3pio_field){ry, *packed};
+    into.z = (x3pio_field){rz, *packed};
+    CHECK_OK(x3pio_read_points(reader, &into, COUNT));
+    x3pio_reader_free(reader);
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        CHECK_NEAR(rx[i], vx[i], 1e-12);
+        CHECK_NEAR(ry[i], vy[i], 1e-12);
+        CHECK_NEAR(rz[i], vz[i], 1e-12);
+    }
+    CHECK_OK(x3pio_reader_create(&reader));
+    CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
+    CHECK_OK(
+        x3pio_read_points_in(reader, X3PIO_COORDINATES_GLOBAL, &into, COUNT));
+    x3pio_reader_free(reader);
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        CHECK_NEAR(rx[i], gx[i], 1e-12);
+        CHECK_NEAR(ry[i], gy[i], 1e-12);
+        CHECK_NEAR(rz[i], gz[i], 1e-12);
+    }
+
+    /* A later alignment to a model moves the points in the part system. The
+     * file is copied with the stored numbers unchanged. */
+    const x3pio_transformation correction =
+        pose(1, 0.2, 0, 0.002, 30e-6, -12e-6, 8e-6);
+    CHECK_OK(x3pio_reader_create(&reader));
+    CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
+    x3pio_document *moved = NULL;
+    CHECK_OK(x3pio_document_create(&moved));
+    CHECK_OK(x3pio_document_copy(moved, x3pio_reader_document(reader)));
+    CHECK_OK(x3pio_document_transform(moved, &correction));
+    double stored[COUNT];
+    x3pio_fields raw;
+    x3pio_fields_init(&raw);
+    raw.z = (x3pio_field){stored, *packed};
+    CHECK_OK(x3pio_read_data(reader, &raw, COUNT));
+    x3pio_reader_free(reader);
+
+    CHECK_OK(x3pio_writer_create(&writer));
+    x3pio_buffer second;
+    x3pio_buffer_init(&second);
+    CHECK_OK(create_in_buffer(writer, moved, &second));
+    x3pio_const_fields copy;
+    x3pio_const_fields_init(&copy);
+    copy.z = (x3pio_const_field){stored, *packed};
+    CHECK_OK(x3pio_write_data(writer, &copy, COUNT));
+    CHECK_OK(x3pio_end_file(writer));
+    x3pio_writer_free(writer);
+
+    CHECK_OK(x3pio_reader_create(&reader));
+    CHECK_OK(x3pio_open_memory(reader, second.data, second.size));
+    double again[COUNT];
+    raw.z = (x3pio_field){again, *packed};
+    CHECK_OK(x3pio_read_data(reader, &raw, COUNT));
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        CHECK(equals(stored[i], again[i]));
+    }
+    x3pio_reader_free(reader);
+    CHECK_OK(x3pio_reader_create(&reader));
+    CHECK_OK(x3pio_open_memory(reader, second.data, second.size));
+    CHECK_OK(
+        x3pio_read_points_in(reader, X3PIO_COORDINATES_GLOBAL, &into, COUNT));
+    x3pio_reader_free(reader);
+    for (size_t i = 0; i < COUNT; ++i)
+    {
+        const double before[3] = {gx[i], gy[i], gz[i]};
+        double after[3];
+        x3pio_transformation_to_global(&correction, before, after);
+        CHECK_NEAR(rx[i], after[0], 1e-12);
+        CHECK_NEAR(ry[i], after[1], 1e-12);
+        CHECK_NEAR(rz[i], after[2], 1e-12);
+    }
+    x3pio_buffer_free(&second);
+    x3pio_buffer_free(&bytes);
+    x3pio_document_free(moved);
+    x3pio_document_free(d);
+}
+
+int main(void)
+{
+    test_validity();
+    test_axis_angle();
+    test_compose_and_invert();
+    test_matrix();
+    test_frame();
+    test_document();
+    test_measurement();
+    return finish_tests();
+}

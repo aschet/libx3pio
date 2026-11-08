@@ -350,6 +350,19 @@ x3pio_document_set_transformation(x3pio_document *document,
     return X3PIO_OK;
 }
 
+x3pio_status x3pio_document_transform(x3pio_document *document,
+                                      const x3pio_transformation *by)
+{
+    if (document == NULL || by == NULL
+        || !x3pio_transformation_is_valid(by, NULL))
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    x3pio_transformation moved;
+    x3pio_transformation_compose(by, &document->transformation, &moved);
+    return x3pio_document_set_transformation(document, &moved);
+}
+
 x3pio_dimensions x3pio_document_dimensions(const x3pio_document *document)
 {
     return document != NULL ? document->dims

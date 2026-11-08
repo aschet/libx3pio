@@ -54,6 +54,8 @@ set(X3PIO_SOURCES
     src/data_type.h
     src/matrix.c
     src/matrix.h
+    src/points_convert.c
+    src/points_convert.h
     src/samples.c
     src/samples.h
     src/common.h

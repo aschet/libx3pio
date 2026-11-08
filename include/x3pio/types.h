@@ -330,6 +330,113 @@ x3pio_transformation_to_view(const x3pio_transformation *transformation,
                              const double global[3], double view[3]);
 
 /**
+ * Tells whether a transformation is valid for a file: finite offsets and a
+ * rotation, that is an orthonormal matrix of the determinant 1 within 1e-6,
+ * which neither mirrors nor scales. The functions that set a transformation
+ * check it this way.
+ *
+ * @param[in] transformation The transformation.
+ * @param[out] message Receives the reason if it is invalid; may be null. The
+ * text is a constant of the library.
+ * @return True if the transformation is valid.
+ */
+X3PIO_API bool
+x3pio_transformation_is_valid(const x3pio_transformation *transformation,
+                              const char **message);
+
+/**
+ * Composes two transformations, as matrices compose: the result moves a point
+ * as if `inner` was applied first and `outer` second. With the pose of a sensor
+ * in the machine and the pose of the machine in the part, it is the pose of the
+ * sensor in the part.
+ *
+ * @param[in] outer The transformation applied second.
+ * @param[in] inner The transformation applied first.
+ * @param[out] result Receives the composition. It may be `outer` or `inner`.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null.
+ */
+X3PIO_API x3pio_status x3pio_transformation_compose(
+    const x3pio_transformation *outer, const x3pio_transformation *inner,
+    x3pio_transformation *result);
+
+/**
+ * Inverts a transformation: the result moves the global coordinates of a point
+ * to its view coordinates. The inverse of a rotation is its transpose.
+ *
+ * @param[in] transformation The transformation, which has to be valid.
+ * @param[out] result Receives the inverse. It may be `transformation`.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null or the transformation is not
+ * valid.
+ */
+X3PIO_API x3pio_status x3pio_transformation_invert(
+    const x3pio_transformation *transformation, x3pio_transformation *result);
+
+/**
+ * Creates a transformation that only turns: by `angle` radians about the
+ * direction `axis`, counterclockwise when the axis points at the viewer. The
+ * offset is 0.
+ *
+ * @param[in] axis The direction of the axis; it need not have the length 1.
+ * @param angle The angle in radians.
+ * @param[out] result Receives the transformation.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the axis is zero or not
+ * finite, or the angle is not finite.
+ */
+X3PIO_API x3pio_status x3pio_transformation_from_axis_angle(
+    const double axis[3], double angle, x3pio_transformation *result);
+
+/**
+ * Creates the transformation of a frame that is given the way a measurement
+ * program defines an alignment: by its origin, the direction of its x axis and
+ * a vector in its xy plane. It is the pose of the frame in the system the
+ * numbers are given in, so the result takes the coordinates of a point in the
+ * frame to its coordinates in that system.
+ *
+ * The x axis is `x_axis` made a unit vector. The z axis is perpendicular to the
+ * x axis and `xy_plane`, by the right-hand rule: x times `xy_plane`. The y axis
+ * completes the right-handed frame. `xy_plane` needs no length of one or
+ * a right angle to the x axis, only a direction that is not parallel to it, for
+ * example the direction to a point that lies in the plane.
+ *
+ * @param[in] origin The position of the origin of the frame.
+ * @param[in] x_axis The direction of the x axis.
+ * @param[in] xy_plane A vector in the xy plane that points to the side of the
+ * positive y axis.
+ * @param[out] result Receives the transformation.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, a number is not finite, or the
+ * x axis is zero or parallel to `xy_plane`.
+ */
+X3PIO_API x3pio_status x3pio_transformation_from_frame(
+    const double origin[3], const double x_axis[3], const double xy_plane[3],
+    x3pio_transformation *result);
+
+/**
+ * Stores a transformation as the homogeneous matrix of 4 by 4 numbers in
+ * row-major order that CAD systems and linear algebra libraries use: the
+ * rotation in the upper left, the offset in the last column, and the row 0 0 0
+ * 1 below.
+ *
+ * @param[in] transformation The transformation.
+ * @param[out] matrix Receives the 16 numbers.
+ */
+X3PIO_API void
+x3pio_transformation_to_matrix(const x3pio_transformation *transformation,
+                               double matrix[16]);
+
+/**
+ * Reads a homogeneous matrix of 4 by 4 numbers in row-major order, as
+ * x3pio_transformation_to_matrix() stores it.
+ *
+ * @param[in] matrix The 16 numbers.
+ * @param[out] result Receives the transformation.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, the last row is not 0 0 0 1, or
+ * the upper left is not a valid rotation, see x3pio_transformation_is_valid(),
+ * for example because the matrix scales or mirrors.
+ */
+X3PIO_API x3pio_status x3pio_transformation_from_matrix(
+    const double matrix[16], x3pio_transformation *result);
+
+/**
  * The number of points of a file, and how they are arranged.
  *
  * The points are stored with u, the index along x, as the fastest index, then

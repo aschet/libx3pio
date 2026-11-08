@@ -164,6 +164,22 @@ X3PIO_API x3pio_status x3pio_document_set_axis(x3pio_document *document,
                                                x3pio_coordinate coordinate,
                                                const x3pio_axis *axis);
 
+/**
+ * Moves the points in the global coordinate system, and keeps the stored
+ * coordinates: the transformation of the document becomes `by` composed with
+ * it, so the global coordinates of every point become the ones that `by` gives
+ * for the old ones. It is what an alignment to a model does. x3pio_read_data()
+ * and x3pio_write_data() copy the points of a file as they are, so the file can
+ * be written again without a change of the numbers.
+ *
+ * @param[in,out] document The document.
+ * @param[in] by The transformation applied to the points in the global system.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, or `by` or the result is not a
+ * valid transformation.
+ */
+X3PIO_API x3pio_status x3pio_document_transform(x3pio_document *document,
+                                                const x3pio_transformation *by);
+
 /** Returns the transformation of the view in the global coordinate system. */
 X3PIO_API x3pio_transformation
 x3pio_document_transformation(const x3pio_document *document);

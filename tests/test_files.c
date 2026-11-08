@@ -884,11 +884,15 @@ static void test_reader_states(void)
                  "The reader has opened a file already");
 
     /* A mistake of the arguments changes nothing; the points are read in
-     * order. A matrix is read in whole runs along u, and not beyond its end. */
+     * order. A buffer with a row stride takes whole runs along u, and not
+     * beyond the end. */
     CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_read_points(reader, &into, 16));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_read_points(reader, &into, 5));
+    x3pio_fields strided = into;
+    strided.z.layout.row_stride = 4 * (ptrdiff_t)sizeof(double);
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_read_points(reader, &strided, 5));
     CHECK_STRING(x3pio_reader_error_message(reader),
-                 "A matrix is read in runs of SizeX points along u");
+                 "A buffer with a row stride takes whole runs along u of "
+                 "size_x points");
     CHECK_OK(x3pio_read_points(reader, &into, 0));
     CHECK_OK(x3pio_read_points(reader, &into, 4));
     CHECK_STATUS(
@@ -947,9 +951,12 @@ static void test_writer_states(void)
     CHECK_STRING(x3pio_writer_error_message(writer),
                  "Not all points of the file were written");
     CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_write_points(writer, &from, 16));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_write_points(writer, &from, 5));
+    x3pio_const_fields strided = from;
+    strided.z.layout.row_stride = 4 * (ptrdiff_t)sizeof(double);
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_write_points(writer, &strided, 5));
     CHECK_STRING(x3pio_writer_error_message(writer),
-                 "A matrix is written in runs of SizeX points along u");
+                 "A buffer with a row stride holds whole runs along u of "
+                 "size_x points");
     CHECK_OK(x3pio_write_points(writer, &from, 4));
     CHECK_STATUS(
         X3PIO_ERR_STATE,

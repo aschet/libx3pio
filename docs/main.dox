@@ -129,13 +129,84 @@
  * The library offers the points on three levels, from which a program takes the
  * one that suits it:
  * - the values as the file stores them, with the functions x3pio_read_data()
- *   and x3pio_write_data();
+ *   and x3pio_write_data(). A file stores the z coordinate of every point and
+ *   x and y only if the grid is irregular or the file is a point cloud, so
+ *   the fields that can be bound depend on the file;
  * - the conversion of such values to metres and back, which needs no reader
- *   and no writer, only the axis and, for a file of integers, the mask:
- *   x3pio_decode_values() and x3pio_encode_values();
+ *   and no writer: x3pio_decode_values() and x3pio_encode_values() convert one
+ *   axis, with the mask of a file of integers, and x3pio_decode_points() turns
+ *   what x3pio_read_data() delivered into the points in a coordinate system,
+ *   also for the axes that the file does not store. A program keeps the stored
+ *   numbers and has the points, although a file is read only once;
  * - the points in metres, with x3pio_read_points() and x3pio_write_points(),
  *   and the z coordinates of all points in x3pio_read_z() and
- *   x3pio_write_z().
+ *   x3pio_write_z(). They work for every feature type, and the program does
+ *   not need to know what the file stores.
+ *
+ * @section points_access Lists, Matrices and Layers
+ * A point cloud is a list of points. A profile or a surface is a matrix of
+ * `size_x` times `size_y` points, and has `size_z` layers that follow each other
+ * in the file. All of them are transferred with the same functions, in the order
+ * of the file, in as many calls and parts as the program wants:
+ * - A buffer of the program that lies flat, such as an array, a member of an
+ *   array of structures or a vector of points, takes any part of the points. A
+ *   list of points of the application is filled from a surface in pieces of any
+ *   size.
+ * - A buffer with a row stride, such as an image with padded rows or a
+ *   sub-image, holds whole runs along u, so the number of points is a multiple
+ *   of `size_x` and the earlier parts ended at a run.
+ * - The layers are separate regions of the program or one region. A call can name
+ *   another array for each layer, see `layers.c`, or a single buffer receives
+ *   the layers one after the other. Layers cannot be interleaved in memory. A
+ *   layer that the program does not want is skipped with x3pio_skip_points(),
+ *   which reads the data and checks it, but delivers nothing.
+ * - Points that were not measured: a matrix marks them, as a mask or by NaN; a
+ *   point cloud holds no such point.
+ *
+ * @section transformations Coordinate Systems and Transformations
+ * A file stores its points in the view coordinate system, in which the
+ * instrument measured them. The transformation of the file, a rotation and an
+ * offset, is the pose of that system in the global coordinate system, which is
+ * the one the data set belongs to: the coordinate system of the part, of the
+ * machine, or of a model.
+ *
+ * Direction matters. The transformation takes view coordinates to global ones:
+ * `global = R * view + O`. Measurement programs often state an alignment the
+ * other way round, as the transformation of the machine system to the system of
+ * the part. x3pio_transformation_invert() converts between the two.
+ *
+ * A measurement on a coordinate measuring machine sets its coordinate systems
+ * before the first point. The same order suits the library:
+ * -# The pose of the sensor in the machine and the alignment of the part in the
+ *    machine are known from the program. x3pio_transformation_compose() chains
+ *    them to the pose of the view in the part system; a rotation about an axis
+ *    is x3pio_transformation_from_axis_angle(), the frame that is defined by an
+ *    origin, a direction of x and a vector in the xy plane is
+ *    x3pio_transformation_from_frame(), and x3pio_transformation_from_matrix()
+ *    takes a homogeneous matrix. The Euler angles of a controller are a
+ *    composition of rotations about axes in the order and the sense that the
+ *    controller defines.
+ * -# The transformation is set in the document before the file is created.
+ * -# The measured points arrive in the coordinate system of the part and
+ *    x3pio_write_points_in() with X3PIO_COORDINATES_GLOBAL stores them in the
+ *    view system, by the inverse of the transformation, in the type of the
+ *    file. A grid stores the z coordinate of every point; x and y of a regular
+ *    grid follow from the index, so deviations of the points from the grid
+ *    are not stored.
+ * -# A later alignment moves the points in the global system and leaves the
+ *    stored numbers as they are: x3pio_document_transform() composes the
+ *    correction with the transformation, and x3pio_read_data() with
+ *    x3pio_write_data() copy the points without conversion or rounding, see
+ *    `align.c`.
+ *
+ * The standard recommends the offset to be chosen so that the stored points are
+ * centred on the origin. A file of floats resolves about 60 nm at half a metre
+ * from the origin, and a file of integers has a range of its increment, so
+ * coordinates of a machine, which lie far from the origin, are stored well
+ * with a transformation that moves the origin to the part. Reading is in the view
+ * system, the global one, or the view system shifted by the offset, which is
+ * what the libraries of the openGPS project returned: they ignored the
+ * rotation.
  */
 
 /**
@@ -186,10 +257,11 @@
  * @section format_binary Binary Format
  * `data.bin` holds for each point the values of its absolute axes in the order
  * X, Y, Z, as little-endian numbers without padding. The points follow in the
- * order of the standard: u varies fastest, then v, then w, the layer. A matrix
- * is read and written in whole runs along u of `size_x` points, and a list of
- * points in any number of points. The standard contradicts itself on the byte order; the files
- * in use are little-endian, and so are those of the library.
+ * order of the standard: u varies fastest, then v, then w, the layer. Any
+ * number of points can be read or written in a call; only a buffer with a row
+ * stride needs whole runs along u of `size_x` points. The standard
+ * contradicts itself on the byte order; the files in use are little-endian,
+ * and so are those of the library.
  *
  * @section format_text Text Format
  * The points are `Datum` elements in `DataList` and the values of a point are

@@ -70,5 +70,28 @@ int main(int argc, char **argv)
         }
     }
     x3pio_reader_free(reader);
+
+    /* The last layer alone: the others are skipped. They are read from the file
+     * and checked, but they are not delivered, so no array is needed for them.
+     */
+    x3pio_reader_create(&reader);
+    status = x3pio_open_file(reader, path);
+    if (status == X3PIO_OK)
+    {
+        status =
+            x3pio_skip_points(reader, (size_t)(LAYERS - 1) * ROWS * COLUMNS);
+    }
+    if (status == X3PIO_OK)
+    {
+        x3pio_fields into;
+        x3pio_fields_init(&into);
+        into.z = (x3pio_field){back[0], *x3pio_layout_packed(X3PIO_TYPE_FLOAT)};
+        status = x3pio_read_points(reader, &into, (size_t)ROWS * COLUMNS);
+    }
+    if (status == X3PIO_OK)
+    {
+        printf("the last layer alone: first z %g m\n", (double)back[0][1]);
+    }
+    x3pio_reader_free(reader);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }
