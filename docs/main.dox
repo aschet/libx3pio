@@ -128,8 +128,8 @@
  * - the values as the file stores them, with the functions x3pio_read_data()
  *   and x3pio_write_data();
  * - the conversion of such values to metres and back, which needs no reader
- *   and no writer, only the document: x3pio_decode_values() and
- *   x3pio_encode_values();
+ *   and no writer, only the axis and, for a file of integers, the mask:
+ *   x3pio_decode_values() and x3pio_encode_values();
  * - the points in metres, with x3pio_read_points() and x3pio_write_points(),
  *   and the z coordinates of all points in x3pio_read_z() and
  *   x3pio_write_z().

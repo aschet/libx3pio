@@ -105,9 +105,9 @@ Data read_data(x3pio_reader *reader)
     Vertex *first = data.vertices.data();
     x3pio_fields into;
     x3pio_fields_init(&into);
-    into.x = {&first->x, {X3PIO_TYPE_FLOAT, stride, 0}};
-    into.y = {&first->y, {X3PIO_TYPE_FLOAT, stride, 0}};
-    into.z = {&first->z, {X3PIO_TYPE_FLOAT, stride, 0}};
+    into.x = {&first->x, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
+    into.y = {&first->y, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
+    into.z = {&first->z, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
     check(x3pio_read_points(reader, &into, points),
           x3pio_reader_error_message(reader));
 

@@ -47,12 +47,12 @@ static int write_cloud(const char *path)
         x3pio_const_fields from;
         x3pio_const_fields_init(&from);
         const ptrdiff_t stride = sizeof(point);
-        from.x =
-            (x3pio_const_field){&points[0].x, {X3PIO_TYPE_FLOAT, stride, 0}};
-        from.y =
-            (x3pio_const_field){&points[0].y, {X3PIO_TYPE_FLOAT, stride, 0}};
-        from.z =
-            (x3pio_const_field){&points[0].z, {X3PIO_TYPE_FLOAT, stride, 0}};
+        from.x = (x3pio_const_field){
+            &points[0].x, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
+        from.y = (x3pio_const_field){
+            &points[0].y, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
+        from.z = (x3pio_const_field){
+            &points[0].z, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
         status = x3pio_write_points(writer, &from, COUNT);
     }
     if (status == X3PIO_OK)
@@ -103,9 +103,12 @@ static int read_points(const char *path)
         x3pio_fields into;
         x3pio_fields_init(&into);
         const ptrdiff_t stride = sizeof(point);
-        into.x = (x3pio_field){&piece[0].x, {X3PIO_TYPE_FLOAT, stride, 0}};
-        into.y = (x3pio_field){&piece[0].y, {X3PIO_TYPE_FLOAT, stride, 0}};
-        into.z = (x3pio_field){&piece[0].z, {X3PIO_TYPE_FLOAT, stride, 0}};
+        into.x = (x3pio_field){&piece[0].x,
+                               x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
+        into.y = (x3pio_field){&piece[0].y,
+                               x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
+        into.z = (x3pio_field){&piece[0].z,
+                               x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
         for (size_t first = 0; status == X3PIO_OK && first < total;
              first += points_per_piece)
         {

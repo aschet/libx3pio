@@ -1,13 +1,14 @@
 #include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 /* Reads the numbers of a file of int16_t as they are stored, with the mask of
  * the points that were measured, and converts the first measured ones to metres
- * with the increment of the file. The file must store its z coordinates in
+ * with the axis of the file. The file must store its z coordinates in
  * int16_t.
  */
 int main(int argc, char **argv)
@@ -58,9 +59,9 @@ int main(int argc, char **argv)
         }
         printf("%zu of %zu points measured, a count is %g m\n", measured, count,
                z_axis.increment);
-        /* The conversion needs the document and no reader. It does not look at
-         * the mask: a point that was not measured is stored as 0. The first
-         * measured point is where the numbers start to mean something. */
+        /* The conversion needs the axis and the mask, and no reader. A point
+         * that was not measured becomes NaN. The first measured point is where
+         * the numbers start to mean something. */
         size_t start = 0;
         while (start < count && mask[start] == 0)
         {
@@ -69,7 +70,7 @@ int main(int argc, char **argv)
         const size_t shown = count - start < 8 ? count - start : 8;
         double metres[8];
         if (shown > 0
-            && x3pio_decode_values(document, X3PIO_Z, counts + start, shown,
+            && x3pio_decode_values(&z_axis, counts + start, mask + start, shown,
                                    x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
                                    metres)
                    == X3PIO_OK)
@@ -78,13 +79,13 @@ int main(int argc, char **argv)
                    start + shown - 1);
             for (size_t i = 0; i < shown; ++i)
             {
-                if (mask[start + i] != 0)
+                if (isnan(metres[i]))
                 {
-                    printf(" %g", metres[i]);
+                    printf(" -");
                 }
                 else
                 {
-                    printf(" -");
+                    printf(" %g", metres[i]);
                 }
             }
             printf("\n");

@@ -17,7 +17,7 @@
  *   file has them, in the type of the axis, with the mask of the points that
  *   were measured.
  * - x3pio_decode_values() and x3pio_encode_values() convert between stored
- *   values and metres. They need a document and no reader or writer.
+ *   values and metres. They need the axis and no reader, writer or document.
  * - x3pio_read_points() and x3pio_write_points() transfer 3-d points in metres,
  *   and x3pio_read_z() and x3pio_write_z() transfer the z coordinates of all
  *   points.
@@ -59,52 +59,64 @@ extern "C"
 /**
  * Converts stored values of an axis into coordinates in metres.
  *
- * `count` values in the type of the axis are converted with its increment. The
- * coordinate i is stored at `metres + i * layout->element_stride`. A NaN stays
- * NaN. The function needs no handle, so it works on data from any source. The
- * axis has to be an absolute one.
+ * `count` values in the type of the axis, as x3pio_read_data() delivers them in
+ * the byte order of the machine, are multiplied by the increment of the axis.
+ * The coordinate i is stored at `metres + i * layout->element_stride`. The
+ * function needs neither a reader nor a document, so it works on data from any
+ * source.
  *
- * @param[in] document The document with the axes of the values.
- * @param coordinate The axis.
+ * A file of integers has no value for a point that was not measured, and
+ * stores whatever it likes there. Pass the mask that x3pio_read_data()
+ * delivered as `valid`, and such a point becomes NaN. Without a mask all points
+ * count as measured, and a NaN of a file of floats stays NaN.
+ *
+ * @param[in] axis The axis of the values, for example the result of
+ * x3pio_document_axis(). It has to be an absolute one with an increment.
  * @param[in] stored The values, which follow each other.
+ * @param[in] valid The mask, a byte for each value that follows the others: 0
+ * for a value that was not measured, any other number for one that was. May be
+ * null.
  * @param count The number of values.
  * @param[in] layout The layout of the output buffer, of floats or doubles. Its
  * row stride is not used.
  * @param[out] metres The output buffer.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, the axis is not absolute, or
- * the layout is invalid.
+ * @retval X3PIO_ERR_ARGUMENT A pointer other than `valid` is null, the axis is
+ * not an absolute one with an increment, or the layout is invalid.
  * @retval X3PIO_ERR_RANGE A coordinate does not fit the type of the buffer.
  */
-X3PIO_API x3pio_status x3pio_decode_values(const x3pio_document *document,
-                                           x3pio_coordinate coordinate,
-                                           const void *stored, size_t count,
-                                           const x3pio_layout *layout,
-                                           void *metres);
+X3PIO_API x3pio_status x3pio_decode_values(
+    const x3pio_axis *axis, const void *stored, const unsigned char *valid,
+    size_t count, const x3pio_layout *layout, void *metres);
 
 /**
  * Converts coordinates in metres into stored values of an axis. It is the
- * inverse of x3pio_decode_values().
+ * inverse of x3pio_decode_values(), and the values are those that
+ * x3pio_write_data() takes.
  *
- * The coordinates are divided by the increment of the axis. A NaN becomes 0 for
- * an integer type and stays NaN for a float type. Integer results are rounded
- * to the nearest value, a tie to the even one.
+ * The coordinates are divided by the increment of the axis. Integer results are
+ * rounded to the nearest value, a tie to the even one. A NaN is a point that
+ * was not measured: it becomes 0 for an integer type, which has no value for
+ * it, and stays NaN for a float type. `valid` receives the mask that
+ * x3pio_write_data() needs to keep such a point of a file of integers.
  *
- * @param[in] document The document with the axes of the values.
- * @param coordinate The axis.
+ * @param[in] axis The axis of the values. It has to be an absolute one with an
+ * increment, so the axis of a document that has X3PIO_AUTO_INCREMENT is not
+ * valid before x3pio_suggest_increment() has determined one.
  * @param[in] metres The coordinates.
  * @param count The number of coordinates.
  * @param[in] layout The layout of the input buffer, of floats or doubles. Its
  * row stride is not used.
  * @param[out] stored The values, which follow each other.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, the axis is not absolute, the
- * increment of the axis is not set, or the layout is invalid.
+ * @param[out] valid Receives a byte for each value: 0 for a NaN, else 1. May be
+ * null.
+ * @retval X3PIO_ERR_ARGUMENT A pointer other than `valid` is null, the axis is
+ * not an absolute one with an increment, or the layout is invalid.
  * @retval X3PIO_ERR_RANGE A coordinate does not fit the type of the axis.
  */
-X3PIO_API x3pio_status x3pio_encode_values(const x3pio_document *document,
-                                           x3pio_coordinate coordinate,
+X3PIO_API x3pio_status x3pio_encode_values(const x3pio_axis *axis,
                                            const void *metres, size_t count,
                                            const x3pio_layout *layout,
-                                           void *stored);
+                                           void *stored, unsigned char *valid);
 
 /**
  * Returns the increment that uses the range of an integer type best for z

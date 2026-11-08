@@ -92,6 +92,18 @@ X3PIO_API void x3pio_layout_init(x3pio_layout *layout);
 X3PIO_API const x3pio_layout *x3pio_layout_packed(x3pio_type type);
 
 /**
+ * Returns the layout of elements at a distance from each other, such as the
+ * members of an array of structures: the distance is the size of the structure.
+ * The runs follow each other, as x3pio_layout_packed() has them.
+ *
+ * @param type The type of the elements.
+ * @param element_stride The distance in bytes between consecutive elements.
+ * @return The layout, with the strides of a plain array if the distance is 0.
+ */
+X3PIO_API x3pio_layout x3pio_layout_strided(x3pio_type type,
+                                            ptrdiff_t element_stride);
+
+/**
  * A buffer of the program that the library writes into: where it is, and how it
  * lies in memory. A field without an address is not bound.
  */

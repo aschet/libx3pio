@@ -81,11 +81,13 @@ int main(void)
     expect(x3pio_read_data(reader, &into, 12) == X3PIO_OK, "read");
     expect(mask[5] == 0 && mask[4] == 1, "the mask");
     double metres[12];
-    expect(x3pio_decode_values(read, X3PIO_Z, counts, 12,
+    const x3pio_axis z_axis = x3pio_document_axis(read, X3PIO_Z);
+    expect(x3pio_decode_values(&z_axis, counts, mask, 12,
                                x3pio_layout_packed(X3PIO_TYPE_DOUBLE), metres)
                == X3PIO_OK,
            "decode");
     expect(fabs(metres[11] - heights[11]) < 1e-9, "the heights");
+    expect(isnan(metres[5]), "the point that was not measured");
     x3pio_reader_free(reader);
     remove(path);
 

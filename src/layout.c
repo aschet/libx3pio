@@ -30,6 +30,11 @@ const x3pio_layout *x3pio_layout_packed(x3pio_type type)
     return &layouts[type];
 }
 
+x3pio_layout x3pio_layout_strided(x3pio_type type, ptrdiff_t element_stride)
+{
+    return (x3pio_layout){type, element_stride, 0};
+}
+
 void x3pio_fields_init(x3pio_fields *fields)
 {
     *fields = (x3pio_fields){0};
