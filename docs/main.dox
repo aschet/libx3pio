@@ -229,6 +229,13 @@
  * x3pio_read_points_in() with X3PIO_COORDINATES_GLOBAL the points of the 3-d
  * data, which for a file with a rotation are no longer a height map of x and y.
  *
+ * A program that exports data keeps the stored coordinates in the view system
+ * and states the offset and the rotation in the transformation. It does not
+ * apply them to the numbers: a grid with incremental axes stores the z
+ * coordinate of every point and nothing else, whereas coordinates that were
+ * rotated onto a grid that is not aligned with the axes need absolute x, y and
+ * z, three times the numbers.
+ *
  * The standard recommends the offset to be chosen so that the stored points are
  * centred on the origin. A file of floats resolves about 60 nm at half a metre
  * from the origin, and a file of integers has a range of its increment, so
