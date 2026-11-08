@@ -81,7 +81,7 @@ static void test_descriptions(void)
     }
     CHECK_OK(x3pio_document_validate(d, NULL));
 
-    CHECK_OK(x3pio_document_set_feature_irregular_surface(
+    CHECK_OK(x3pio_document_set_feature_surface_absolute(
         d, 96, 72, X3PIO_TYPE_DOUBLE, 1.0, 2));
     CHECK(x3pio_document_feature(d) == X3PIO_SURFACE);
     dims = x3pio_document_dimensions(d);
@@ -344,11 +344,11 @@ static void test_copy(void)
 }
 
 /* A profile whose points are not equally spaced stores x and z. */
-static void test_irregular_profile(void)
+static void test_profile_absolute(void)
 {
     x3pio_document *d = NULL;
     CHECK_OK(x3pio_document_create(&d));
-    CHECK_OK(x3pio_document_set_feature_irregular_profile(
+    CHECK_OK(x3pio_document_set_feature_profile_absolute(
         d, 50, X3PIO_TYPE_INT16, 1e-9, 2));
     CHECK(x3pio_document_feature(d) == X3PIO_PROFILE);
     x3pio_axis axis = x3pio_document_axis(d, X3PIO_X);
@@ -365,19 +365,19 @@ static void test_irregular_profile(void)
     CHECK_OK(x3pio_document_validate(d, NULL));
 
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_document_set_feature_irregular_profile(
+                 x3pio_document_set_feature_profile_absolute(
                      NULL, 5, X3PIO_TYPE_FLOAT, 1.0, 1));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_document_set_feature_irregular_profile(
+                 x3pio_document_set_feature_profile_absolute(
                      d, 5, X3PIO_TYPE_FLOAT, 0.0, 1));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_document_set_feature_irregular_profile(
+                 x3pio_document_set_feature_profile_absolute(
                      d, 5, X3PIO_TYPE_FLOAT, -1.0, 1));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_document_set_feature_irregular_profile(
+                 x3pio_document_set_feature_profile_absolute(
                      d, 5, X3PIO_TYPE_FLOAT, NAN, 1));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_document_set_feature_irregular_profile(
+                 x3pio_document_set_feature_profile_absolute(
                      d, 5, X3PIO_TYPE_INT8, 1.0, 1));
     x3pio_document_free(d);
 }
@@ -459,6 +459,6 @@ int main(void)
     test_software();
     test_copy();
     test_pointer_getters();
-    test_irregular_profile();
+    test_profile_absolute();
     return finish_tests();
 }

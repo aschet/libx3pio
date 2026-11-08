@@ -183,8 +183,8 @@ static void test_float_buffers(void)
     x3pio_document_free(doc);
 }
 
-/* A regular grid stores no x and y, and a point that was not measured has no
- * place in any of the three coordinates. */
+/* Incremental x and y axes store no x and y, and a point that was not measured
+ * has no place in any of the three coordinates. */
 static void test_grid(void)
 {
     const x3pio_transformation p = transformation();

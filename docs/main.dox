@@ -130,7 +130,7 @@
  * one that suits it:
  * - the values as the file stores them, with the functions x3pio_read_data()
  *   and x3pio_write_data(). A file stores the z coordinate of every point and
- *   x and y only if the grid is irregular or the file is a point cloud, so
+ *   x and y only if their axes are absolute or the file is a point cloud, so
  *   the fields that can be bound depend on the file;
  * - the conversion of such values to metres and back, which needs no reader
  *   and no writer: x3pio_decode_values() and x3pio_encode_values() convert one
@@ -190,9 +190,9 @@
  * -# The measured points arrive in the coordinate system of the part and
  *    x3pio_write_points_in() with X3PIO_COORDINATES_GLOBAL stores them in the
  *    view system, by the inverse of the transformation, in the type of the
- *    file. A grid stores the z coordinate of every point; x and y of a regular
- *    grid follow from the index, so deviations of the points from the grid
- *    are not stored.
+ *    file. A grid stores the z coordinate of every point; x and y of incremental
+ *    axes follow from the index, so deviations of the points from them are
+ *    not stored.
  * -# A later alignment moves the points in the global system and leaves the
  *    stored numbers as they are: x3pio_document_transform() composes the
  *    correction with the transformation, and x3pio_read_data() with

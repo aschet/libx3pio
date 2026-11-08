@@ -242,10 +242,10 @@ X3PIO_API x3pio_status x3pio_write_points(x3pio_writer *writer,
  * which has to be set before the file is created.
  *
  * The rotation acts on a whole point, so with X3PIO_COORDINATES_GLOBAL x, y and
- * z have to be bound, also an axis that the file does not store, as in a
- * regular grid: its coordinate is needed to find the others, and the position
- * it gives in the view system is not checked against the grid. NaN and infinity
- * in any coordinate mark a point that was not measured. The rules of
+ * z have to be bound, also an axis that the file does not store, an
+ * incremental one: its coordinate is needed to find the others, and the
+ * position it gives in the view system is not checked against the axis. NaN and
+ * infinity in any coordinate mark a point that was not measured. The rules of
  * x3pio_write_points() apply otherwise, and calls with different coordinate
  * systems may follow each other.
  *

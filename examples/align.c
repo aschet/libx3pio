@@ -60,8 +60,8 @@ int main(int argc, char **argv)
     status = x3pio_document_transform(moved, &correction);
 
     /* A file stores the values of its absolute axes: x, y and z for a cloud or
-     * an irregular grid, z for a regular one. A buffer has the type of the axis
-     * and a place for every point of a part. */
+     * absolute x and y axes, z for incremental ones. A buffer has the type of
+     * the axis and a place for every point of a part. */
     unsigned char *values[3] = {NULL, NULL, NULL};
     x3pio_layout layouts[3];
     for (size_t k = 0; k < 3; ++k)

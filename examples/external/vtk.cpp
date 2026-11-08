@@ -1,4 +1,4 @@
-// Display an x3p file with VTK: a profile, a regular or an irregular surface,
+// Display an x3p file with VTK: a profile, a surface,
 // each layer of them, or a point cloud.
 
 #include <x3pio/file.h>
@@ -81,10 +81,10 @@ struct Data
 
 // One call reads every kind of file. The three coordinates are bound to the
 // members of the vertices: the element stride is the size of the structure.
-// Where the file stores no x and y, as a regular grid does not, the library
-// gives the position of the point in the grid times the increments. A point
+// Where the file stores no x and y, as with incremental axes, the library
+// gives the index of the point times the increments. A point
 // that was not measured is NaN in each coordinate that the file stores, and a
-// file with an irregular grid or a cloud stores all three. The points are in
+// file with absolute axes or a cloud stores all three. The points are in
 // the coordinate system of the file, which shows the part itself; the global
 // coordinates of the machine come from x3pio_read_points_in(). The file can
 // be read in pieces of points.
@@ -159,8 +159,8 @@ void add_attributes(Data &data, vtkDataSet *set, size_t first, size_t count)
     set->GetPointData()->AddArray(ghosts);
 }
 
-// A surface is a grid of points that have their neighbours, whether the grid
-// is regular or its points are free in x, y and z.
+// A surface is a grid of points that have their neighbours, whether its axes
+// are incremental or absolute.
 vtkSmartPointer<vtkDataSet> grid_of_layer(Data &data, size_t layer)
 {
     const size_t count = data.columns * data.rows_per_layer;

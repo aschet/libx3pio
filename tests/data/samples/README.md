@@ -16,8 +16,8 @@ differs in the `Revision` text, the calibration date and the vendor extensions, 
 | `surface_placed` | 120 × 90 points with a rotation of 10° around x and an offset, float64 |
 | `surface_absolute_placed` | The same with absolute x and y |
 | `surface_layers` | 3 layers of 160 × 120 points, float64 |
-| `surface_irregular` | 96 × 72 points on an irregular grid, float64 |
-| `surface_irregular_layers` | 3 layers of 80 × 60 points on an irregular grid, float64 |
+| `surface_absolute` | 96 × 72 points with absolute x and y, float64 |
+| `surface_absolute_layers` | 3 layers of 80 × 60 points with absolute x and y, float64 |
 | `surface_extensions` | 100 × 80 points, float32, with vendor extension files: two vendors, in the first revision one |
 | `point_cloud` | 1000 points, float32 |
 | `point_cloud_int16`, `point_cloud_int32`, `point_cloud_float64` | The same points with all coordinates in that type |

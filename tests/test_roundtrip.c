@@ -990,7 +990,7 @@ static void test_heights_and_automatic_increment(void)
     /* A file that stores x and y is written by points. */
     x3pio_document *doc = NULL;
     CHECK_OK(x3pio_document_create(&doc));
-    CHECK_OK(x3pio_document_set_feature_irregular_surface(
+    CHECK_OK(x3pio_document_set_feature_surface_absolute(
         doc, columns, rows, X3PIO_TYPE_DOUBLE, 1.0, 1));
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
@@ -1008,7 +1008,7 @@ static void test_heights_and_automatic_increment(void)
 }
 
 /* An array of structures of the program, as a std::vector of points is, holds
- * every shape: the coordinates of a regular grid, an irregular one, layers, a
+ * every shape: incremental and absolute axes, layers, a
  * profile and a cloud. The rows come in pieces that continue in the array, the
  * other members stay as they were, and the array written to a file gives the
  * same points back. */
@@ -1035,14 +1035,14 @@ static x3pio_document *float_document(const scenario *s)
         CHECK_OK(x3pio_document_set_feature_point_cloud(doc, s->columns,
                                                         X3PIO_TYPE_FLOAT, 1.0));
     }
-    else if (!s->regular && s->feature == X3PIO_PROFILE)
+    else if (!s->incremental && s->feature == X3PIO_PROFILE)
     {
-        CHECK_OK(x3pio_document_set_feature_irregular_profile(
+        CHECK_OK(x3pio_document_set_feature_profile_absolute(
             doc, s->columns, X3PIO_TYPE_FLOAT, 1.0, s->layers));
     }
-    else if (!s->regular)
+    else if (!s->incremental)
     {
-        CHECK_OK(x3pio_document_set_feature_irregular_surface(
+        CHECK_OK(x3pio_document_set_feature_surface_absolute(
             doc, s->columns, s->rows, X3PIO_TYPE_FLOAT, 1.0, s->layers));
     }
     else if (s->feature == X3PIO_PROFILE)
@@ -1120,7 +1120,7 @@ static void test_structures_of_every_shape(void)
         x3pio_const_fields_init(&from);
         from.z =
             (x3pio_const_field){&vertices->z, {X3PIO_TYPE_FLOAT, stride, 0}};
-        /* A regular grid stores no x and y, and a profile no y. */
+        /* Incremental x and y axes store no x and y, and a profile no y. */
         if (scenario_stores_x(s))
         {
             from.x = (x3pio_const_field){&vertices->x,

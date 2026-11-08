@@ -76,7 +76,7 @@ x3pio_status x3pio_document_set_feature_point_cloud(x3pio_document *document,
     return X3PIO_OK;
 }
 
-x3pio_status x3pio_document_set_feature_irregular_surface(
+x3pio_status x3pio_document_set_feature_surface_absolute(
     x3pio_document *document, size_t columns, size_t rows, x3pio_type type,
     double increment, size_t layers)
 {
@@ -91,9 +91,9 @@ x3pio_status x3pio_document_set_feature_irregular_surface(
 }
 
 x3pio_status
-x3pio_document_set_feature_irregular_profile(x3pio_document *document,
-                                             size_t points, x3pio_type type,
-                                             double increment, size_t layers)
+x3pio_document_set_feature_profile_absolute(x3pio_document *document,
+                                            size_t points, x3pio_type type,
+                                            double increment, size_t layers)
 {
     if (!step_valid(increment))
     {

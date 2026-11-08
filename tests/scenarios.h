@@ -22,7 +22,7 @@ typedef struct scenario
     size_t rows;
     size_t layers;
     /* x and y are incremental: the points lie on a grid. */
-    bool regular;
+    bool incremental;
     /* The type of the stored axes. */
     x3pio_type type;
     /* The increment of the stored axes. */
@@ -48,22 +48,22 @@ static const scenario scenarios[] = {
      false, true},
     {"surface in layers int16", X3PIO_SURFACE, 8, 6, 3, true, X3PIO_TYPE_INT16,
      2e-10, false, true},
-    {"irregular surface", X3PIO_SURFACE, 10, 8, 1, false, X3PIO_TYPE_DOUBLE,
-     1.0, false, false},
-    {"irregular layers int32", X3PIO_SURFACE, 6, 5, 2, false, X3PIO_TYPE_INT32,
-     1e-9, false, true},
-    {"placed regular surface", X3PIO_SURFACE, 12, 9, 1, true, X3PIO_TYPE_DOUBLE,
-     1.0, true, false},
-    {"placed irregular surface float", X3PIO_SURFACE, 7, 6, 1, false,
+    {"surface with absolute axes", X3PIO_SURFACE, 10, 8, 1, false,
+     X3PIO_TYPE_DOUBLE, 1.0, false, false},
+    {"layers with absolute axes int32", X3PIO_SURFACE, 6, 5, 2, false,
+     X3PIO_TYPE_INT32, 1e-9, false, true},
+    {"placed surface with incremental axes", X3PIO_SURFACE, 12, 9, 1, true,
+     X3PIO_TYPE_DOUBLE, 1.0, true, false},
+    {"placed surface with absolute axes float", X3PIO_SURFACE, 7, 6, 1, false,
      X3PIO_TYPE_FLOAT, 1.0, true, true},
     {"profile int16 with missing points", X3PIO_PROFILE, 48, 1, 1, true,
      X3PIO_TYPE_INT16, 2e-10, false, true},
-    {"irregular profile double", X3PIO_PROFILE, 40, 1, 1, false,
+    {"profile with absolute axis double", X3PIO_PROFILE, 40, 1, 1, false,
      X3PIO_TYPE_DOUBLE, 1.0, false, false},
-    {"irregular profile int32 with missing points", X3PIO_PROFILE, 40, 1, 1,
-     false, X3PIO_TYPE_INT32, 1e-12, false, true},
-    {"irregular profile layers float with missing points", X3PIO_PROFILE, 24, 1,
-     3, false, X3PIO_TYPE_FLOAT, 1.0, false, true},
+    {"profile with absolute axis int32 with missing points", X3PIO_PROFILE, 40,
+     1, 1, false, X3PIO_TYPE_INT32, 1e-12, false, true},
+    {"profile layers with absolute axis float with missing points",
+     X3PIO_PROFILE, 24, 1, 3, false, X3PIO_TYPE_FLOAT, 1.0, false, true},
     {"point cloud float", X3PIO_POINT_CLOUD, 100, 1, 1, false, X3PIO_TYPE_FLOAT,
      1.0, false, false},
     {"point cloud int16", X3PIO_POINT_CLOUD, 100, 1, 1, false, X3PIO_TYPE_INT16,
@@ -75,16 +75,16 @@ static const scenario scenarios[] = {
 };
 #define SCENARIO_COUNT (sizeof scenarios / sizeof scenarios[0])
 
-/* A file stores x for every shape but a regular grid, and y for none of the
- * profiles, which lie on a line. */
+/* A file stores x for every shape but one with incremental axes, and y for none
+ * of the profiles, which lie on a line. */
 static inline bool scenario_stores_x(const scenario *s)
 {
-    return !s->regular;
+    return !s->incremental;
 }
 
 static inline bool scenario_stores_y(const scenario *s)
 {
-    return !s->regular && s->feature != X3PIO_PROFILE;
+    return !s->incremental && s->feature != X3PIO_PROFILE;
 }
 
 #define GRID_STEP 1e-6
@@ -144,9 +144,9 @@ static inline void scenario_points_view(const scenario *s, double *x, double *y,
         }
         else
         {
-            x[i] = s->regular ? (double)u * GRID_STEP
-                              : (double)u * GRID_STEP + wobble;
-            y[i] = s->regular || s->feature == X3PIO_PROFILE
+            x[i] = s->incremental ? (double)u * GRID_STEP
+                                  : (double)u * GRID_STEP + wobble;
+            y[i] = s->incremental || s->feature == X3PIO_PROFILE
                        ? (double)v * GRID_STEP
                        : (double)v * GRID_STEP - wobble;
             z[i] = 4e-6 * sin(0.2 * (double)u) * cos(0.3 * (double)v)
@@ -199,14 +199,14 @@ static inline x3pio_document *scenario_document(const scenario *s,
         CHECK_OK(x3pio_document_set_feature_point_cloud(d, s->columns, s->type,
                                                         s->increment));
     }
-    else if (!s->regular && s->feature == X3PIO_PROFILE)
+    else if (!s->incremental && s->feature == X3PIO_PROFILE)
     {
-        CHECK_OK(x3pio_document_set_feature_irregular_profile(
+        CHECK_OK(x3pio_document_set_feature_profile_absolute(
             d, s->columns, s->type, s->increment, s->layers));
     }
-    else if (!s->regular)
+    else if (!s->incremental)
     {
-        CHECK_OK(x3pio_document_set_feature_irregular_surface(
+        CHECK_OK(x3pio_document_set_feature_surface_absolute(
             d, s->columns, s->rows, s->type, s->increment, s->layers));
     }
     else if (s->feature == X3PIO_PROFILE)

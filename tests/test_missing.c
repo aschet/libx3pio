@@ -353,7 +353,7 @@ static void test_absolute_axes(void)
 {
     x3pio_document *doc = NULL;
     CHECK_OK(x3pio_document_create(&doc));
-    CHECK_OK(x3pio_document_set_feature_irregular_surface(
+    CHECK_OK(x3pio_document_set_feature_surface_absolute(
         doc, 3, 2, X3PIO_TYPE_FLOAT, 1.0, 1));
     double x[6] = {0, 1, 2, 0, 1, 2};
     double y[6] = {0, 0, 0, 1, 1, 1};

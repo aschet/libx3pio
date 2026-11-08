@@ -265,12 +265,12 @@ X3PIO_API bool x3pio_document_has_validity(const x3pio_document *document);
  */
 
 /**
- * Sets the feature to a surface on a regular grid: `columns` points along x and
- * `rows` along y, `x_step` and `y_step` metres apart, in `layers` layers. Only
- * the z coordinates are stored, as `z_type`. A float type stores the metres,
- * with the z increment 1. An integer type needs an increment in metres that
- * fits the z coordinates, or X3PIO_AUTO_INCREMENT, which x3pio_write_z()
- * resolves, see x3pio_suggest_increment_for_range().
+ * Sets the feature to a surface with incremental x and y axes: `columns` points
+ * along x and `rows` along y, `x_step` and `y_step` metres apart, in `layers`
+ * layers. Only the z coordinates are stored, as `z_type`. A float type stores
+ * the metres, with the z increment 1. An integer type needs an increment in
+ * metres that fits the z coordinates, or X3PIO_AUTO_INCREMENT, which
+ * x3pio_write_z() resolves, see x3pio_suggest_increment_for_range().
  *
  * @retval X3PIO_ERR_ARGUMENT `document` is null, or a number is invalid.
  */
@@ -279,8 +279,8 @@ X3PIO_API x3pio_status x3pio_document_set_feature_surface(
     double y_step, x3pio_type z_type, double z_increment, size_t layers);
 
 /**
- * Sets the feature to a profile of `points` points `x_step` metres apart, in
- * `layers` layers.
+ * Sets the feature to a profile with an incremental x axis: `points` points
+ * `x_step` metres apart, in `layers` layers. Only the z coordinates are stored.
  *
  * @retval X3PIO_ERR_ARGUMENT `document` is null, or a number is invalid.
  */
@@ -298,25 +298,26 @@ X3PIO_API x3pio_status x3pio_document_set_feature_point_cloud(
     x3pio_document *document, size_t count, x3pio_type type, double increment);
 
 /**
- * Sets the feature to an irregular grid: a surface whose points are free in x,
- * y and z, stored as `type`, with the points in a matrix.
+ * Sets the feature to a surface with absolute x and y axes: the points are in a
+ * matrix, and x, y and z are stored as `type`, so the points are free in all
+ * three coordinates.
  *
  * @retval X3PIO_ERR_ARGUMENT `document` is null, or a number is invalid.
  */
-X3PIO_API x3pio_status x3pio_document_set_feature_irregular_surface(
+X3PIO_API x3pio_status x3pio_document_set_feature_surface_absolute(
     x3pio_document *document, size_t columns, size_t rows, x3pio_type type,
     double increment, size_t layers);
 
 /**
- * Sets the feature to a profile whose points are not equally spaced: x and z
- * are stored, as `type`, and the points lie on the line y = 0. `increment` is
+ * Sets the feature to a profile with an absolute x axis: x and z are stored, as
+ * `type`, and the points lie on the line y = 0. `increment` is
  * the increment of both stored axes; x3pio_document_set_axis() sets another for
  * one of them. With `layers` greater than 1 the layers are profiles on the same
  * line.
  *
  * @retval X3PIO_ERR_ARGUMENT `document` is null, or a number is invalid.
  */
-X3PIO_API x3pio_status x3pio_document_set_feature_irregular_profile(
+X3PIO_API x3pio_status x3pio_document_set_feature_profile_absolute(
     x3pio_document *document, size_t points, x3pio_type type, double increment,
     size_t layers);
 

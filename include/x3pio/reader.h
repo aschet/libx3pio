@@ -188,7 +188,7 @@ X3PIO_API x3pio_status x3pio_read_data(x3pio_reader *reader,
  * Reads the next 3-d points as coordinates in metres in the view coordinate
  * system of the file, into buffers of floats or doubles. A coordinate is a
  * stored value times the increment of its axis. An incremental axis gives the
- * index of the point times its increment, so x and y of a regular grid can be
+ * index of the point times its increment, so incremental x and y axes can be
  * bound too. The rules of x3pio_read_data() apply, except for the types and the
  * mask: the type of a layout is X3PIO_TYPE_FLOAT or X3PIO_TYPE_DOUBLE, and a
  * point that was not measured is NaN in every bound field that the file stores,
