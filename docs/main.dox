@@ -12,18 +12,21 @@
 /**
  * @mainpage libx3pio
  *
- * libx3pio is a portable C library that reads and writes the x3p files of
- * ISO 25178-72. An x3p file is a zip container that holds the points of a
- * profile, of an areal surface measurement or of a point cloud, and the
- * records about them in XML. It is used as an interchange format for
- * topography data and as a software measurement standard.
+ * libx3pio is a C11 library that reads and writes ISO 25178-72 x3p files: the
+ * revisions of 2017 and of Amendment 1, with surfaces, profiles and point
+ * clouds. An x3p file is a zip container that holds the points and the records
+ * about them in XML. It is used as an interchange format for topography data
+ * and as a software measurement standard.
+ *
+ * The schema of the format and a free implementation of the revision of 2017
+ * were released by the openGPS project: https://sourceforge.net/projects/open-gps
  *
  * @section features Features
  * - Implemented according to ISO 25178-72:2017 and its Amendment 1:2020, with
  *   the revisions `ISO5436 - 2000` and `ISO25178-72:2017/DAM1`.
  * - Profiles, surfaces with layers and point clouds; axes that are incremental
- *   or absolute; the data types int16, int32, float and double; the binary and
- *   the text format of the points; vendor-specific files.
+ *   or absolute; the data types int16, int32, float and double;
+ *   vendor-specific files.
  * - Application-side buffers with arbitrary strides: a reader writes into, and
  *   a writer reads from, the memory of the program, also members of structures
  *   and columns of matrices.
