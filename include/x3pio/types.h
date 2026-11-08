@@ -371,19 +371,51 @@ X3PIO_API x3pio_status x3pio_transformation_compose(
 X3PIO_API x3pio_status x3pio_transformation_invert(
     const x3pio_transformation *transformation, x3pio_transformation *result);
 
+/** The unit of an angle: measurement programs, controllers and robots differ.
+ */
+typedef enum x3pio_angle_unit
+{
+    /** Radians: 2 pi make a full turn. */
+    X3PIO_ANGLE_RADIANS = 0,
+    /** Degrees: 360 make a full turn. */
+    X3PIO_ANGLE_DEGREES = 1,
+    /** Gradians, also called gon: 400 make a full turn. */
+    X3PIO_ANGLE_GRADIANS = 2
+} x3pio_angle_unit;
+
 /**
- * Creates a transformation that only turns: by `angle` radians about the
- * direction `axis`, counterclockwise when the axis points at the viewer. The
- * offset is 0.
+ * Creates a transformation that only turns: by `angle` about the direction
+ * `axis`, counterclockwise when the axis points at the viewer. The offset is 0.
+ * Other rotations are compositions of turns about axes, see
+ * x3pio_transformation_compose(), in the order and the sense that a controller
+ * defines for its Euler angles.
  *
  * @param[in] axis The direction of the axis; it need not have the length 1.
- * @param angle The angle in radians.
+ * @param angle The angle, in `unit`.
+ * @param unit The unit of the angle.
  * @param[out] result Receives the transformation.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the axis is zero or not
- * finite, or the angle is not finite.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, the axis is zero or not finite,
+ * the angle is not finite, or `unit` is not a unit.
  */
 X3PIO_API x3pio_status x3pio_transformation_from_axis_angle(
-    const double axis[3], double angle, x3pio_transformation *result);
+    const double axis[3], double angle, x3pio_angle_unit unit,
+    x3pio_transformation *result);
+
+/**
+ * Gives the rotation of a transformation as a turn about an axis: the axis as a
+ * vector of the length 1 and an angle from 0 to a half turn. The identity gives
+ * the angle 0 and the axis z. The offset is not part of it.
+ *
+ * @param[in] transformation The transformation, which has to be valid.
+ * @param[out] axis Receives the three numbers of the axis.
+ * @param[out] angle Receives the angle, in `unit`.
+ * @param unit The unit of the angle.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, the transformation is not
+ * valid, or `unit` is not a unit.
+ */
+X3PIO_API x3pio_status x3pio_transformation_to_axis_angle(
+    const x3pio_transformation *transformation, double axis[3], double *angle,
+    x3pio_angle_unit unit);
 
 /**
  * Creates the transformation of a frame that is given the way a measurement
@@ -409,6 +441,33 @@ X3PIO_API x3pio_status x3pio_transformation_from_axis_angle(
 X3PIO_API x3pio_status x3pio_transformation_from_frame(
     const double origin[3], const double x_axis[3], const double xy_plane[3],
     x3pio_transformation *result);
+
+/**
+ * Creates a transformation that only turns, from a quaternion. Point cloud
+ * formats and robots state a pose as a translation and a quaternion; the
+ * quaternion has the scalar part first: w, x, y, z. The offset is 0.
+ *
+ * @param[in] quaternion The four numbers; the quaternion need not have the
+ * length 1, and q and -q are the same rotation.
+ * @param[out] result Receives the transformation.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the quaternion is zero or
+ * not finite.
+ */
+X3PIO_API x3pio_status x3pio_transformation_from_quaternion(
+    const double quaternion[4], x3pio_transformation *result);
+
+/**
+ * Gives the rotation of a transformation as a quaternion of the length 1, with
+ * the scalar part first and not negative: w, x, y, z. The offset is not part of
+ * it.
+ *
+ * @param[in] transformation The transformation, which has to be valid.
+ * @param[out] quaternion Receives the four numbers.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null or the transformation is not
+ * valid.
+ */
+X3PIO_API x3pio_status x3pio_transformation_to_quaternion(
+    const x3pio_transformation *transformation, double quaternion[4]);
 
 /**
  * Stores a transformation as the homogeneous matrix of 4 by 4 numbers in

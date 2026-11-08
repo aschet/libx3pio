@@ -187,7 +187,8 @@
  * -# The pose of the sensor in the machine and the alignment of the part in the
  *    machine are known from the program. x3pio_transformation_compose() chains
  *    them to the pose of the view in the part system; a rotation about an axis
- *    is x3pio_transformation_from_axis_angle(), the frame that is defined by an
+ *    is x3pio_transformation_from_axis_angle(), in radians, degrees or
+ *    gradians, the frame that is defined by an
  *    origin, a direction of x and a vector in the xy plane is
  *    x3pio_transformation_from_frame(), and x3pio_transformation_from_matrix()
  *    takes a homogeneous matrix. The Euler angles of a controller are a
@@ -205,6 +206,28 @@
  *    correction with the transformation, and x3pio_read_data() with
  *    x3pio_write_data() copy the points without conversion or rounding, see
  *    `align.c`.
+ *
+ * The standard defines the global coordinate system as the one in which the
+ * position and orientation of the original point cloud is defined. A file has
+ * room for one transformation. A program that knows two, such as the pose of a
+ * measurement on the specimen and the pose of the specimen in the world of a
+ * stage, a robot or a machine, chooses: the first as the transformation and the
+ * second in a file of a vendor, so that every measurement of the specimen
+ * shares the global system; or the composition of the two with
+ * x3pio_transformation_compose(), which makes the world the global system. A
+ * pose of a point cloud format or a robot, a translation and a quaternion, is
+ * x3pio_transformation_from_quaternion().
+ *
+ * Moving the points by a registration and expressing them in another system by a
+ * new alignment are the same composition, which x3pio_document_transform()
+ * does: only what the transformation means differs, and the stored numbers stay.
+ *
+ * Software for height maps keeps the points in the view system, where they are a
+ * function z of x and y, and changes z to level them. Software for 3-d data
+ * keeps a pose. The transformation connects the two: x3pio_read_z() gives the
+ * height map of the view system, which is what a tool for a surface wants, and
+ * x3pio_read_points_in() with X3PIO_COORDINATES_GLOBAL the points of the 3-d
+ * data, which for a file with a rotation are no longer a height map of x and y.
  *
  * The standard recommends the offset to be chosen so that the stored points are
  * centred on the origin. A file of floats resolves about 60 nm at half a metre

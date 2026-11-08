@@ -38,7 +38,8 @@ static x3pio_transformation turned(double ax, double ay, double az,
 {
     const double axis[3] = {ax, ay, az};
     x3pio_transformation t;
-    CHECK_OK(x3pio_transformation_from_axis_angle(axis, angle, &t));
+    CHECK_OK(x3pio_transformation_from_axis_angle(axis, angle,
+                                                  X3PIO_ANGLE_RADIANS, &t));
     return t;
 }
 
@@ -99,16 +100,88 @@ static void test_axis_angle(void)
     const double nan_axis[3] = {NAN, 0, 1};
     const double z[3] = {0, 0, 1};
     x3pio_transformation t;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_axis_angle(
+                                         zero, 1.0, X3PIO_ANGLE_RADIANS, &t));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_transformation_from_axis_angle(zero, 1.0, &t));
+                 x3pio_transformation_from_axis_angle(nan_axis, 1.0,
+                                                      X3PIO_ANGLE_RADIANS, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_axis_angle(
+                                         z, NAN, X3PIO_ANGLE_RADIANS, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_axis_angle(
+                                         NULL, 1.0, X3PIO_ANGLE_RADIANS, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_axis_angle(
+                                         z, 1.0, X3PIO_ANGLE_RADIANS, NULL));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_axis_angle(
+                                         z, 1.0, (x3pio_angle_unit)7, &t));
+}
+
+static void test_units(void)
+{
+    /* A quarter turn is 90 degrees, 100 gradians and pi / 2 radians. */
+    const double z[3] = {0, 0, 1};
+    x3pio_transformation radians;
+    x3pio_transformation degrees;
+    x3pio_transformation gradians;
+    CHECK_OK(x3pio_transformation_from_axis_angle(
+        z, PI / 2, X3PIO_ANGLE_RADIANS, &radians));
+    CHECK_OK(x3pio_transformation_from_axis_angle(z, 90.0, X3PIO_ANGLE_DEGREES,
+                                                  &degrees));
+    CHECK_OK(x3pio_transformation_from_axis_angle(
+        z, 100.0, X3PIO_ANGLE_GRADIANS, &gradians));
+    check_transformation(&degrees, &radians, 1e-15);
+    check_transformation(&gradians, &radians, 1e-15);
+
+    /* The way back, in each unit. */
+    const double tilted[3] = {1, -2, 0.5};
+    x3pio_transformation t;
+    CHECK_OK(x3pio_transformation_from_axis_angle(tilted, 37.5,
+                                                  X3PIO_ANGLE_DEGREES, &t));
+    double axis[3];
+    double angle = 0;
+    CHECK_OK(x3pio_transformation_to_axis_angle(&t, axis, &angle,
+                                                X3PIO_ANGLE_DEGREES));
+    CHECK_NEAR(angle, 37.5, 1e-12);
+    const double length = sqrt(1 + 4 + 0.25);
+    CHECK_NEAR(axis[0], 1 / length, 1e-14);
+    CHECK_NEAR(axis[1], -2 / length, 1e-14);
+    CHECK_NEAR(axis[2], 0.5 / length, 1e-14);
+    CHECK_OK(x3pio_transformation_to_axis_angle(&t, axis, &angle,
+                                                X3PIO_ANGLE_GRADIANS));
+    CHECK_NEAR(angle, 37.5 / 360.0 * 400.0, 1e-12);
+    CHECK_OK(x3pio_transformation_to_axis_angle(&t, axis, &angle,
+                                                X3PIO_ANGLE_RADIANS));
+    CHECK_NEAR(angle, 37.5 * PI / 180.0, 1e-14);
+
+    /* A turn of more than a half turn is the same turn the other way round. */
+    CHECK_OK(x3pio_transformation_from_axis_angle(z, 270.0, X3PIO_ANGLE_DEGREES,
+                                                  &t));
+    CHECK_OK(x3pio_transformation_to_axis_angle(&t, axis, &angle,
+                                                X3PIO_ANGLE_DEGREES));
+    CHECK_NEAR(angle, 90.0, 1e-12);
+    CHECK_NEAR(axis[2], -1.0, 1e-14);
+    /* The identity has no axis: z, and the angle 0. */
+    const x3pio_transformation identity = x3pio_transformation_identity();
+    CHECK_OK(x3pio_transformation_to_axis_angle(&identity, axis, &angle,
+                                                X3PIO_ANGLE_DEGREES));
+    CHECK(angle == 0.0 && axis[0] == 0.0 && axis[1] == 0.0 && axis[2] == 1.0);
+    /* A half turn. */
+    CHECK_OK(x3pio_transformation_from_axis_angle(z, 180.0, X3PIO_ANGLE_DEGREES,
+                                                  &t));
+    CHECK_OK(x3pio_transformation_to_axis_angle(&t, axis, &angle,
+                                                X3PIO_ANGLE_DEGREES));
+    CHECK_NEAR(angle, 180.0, 1e-9);
+
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_transformation_from_axis_angle(nan_axis, 1.0, &t));
+                 x3pio_transformation_to_axis_angle(&t, axis, &angle,
+                                                    (x3pio_angle_unit)9));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_transformation_from_axis_angle(z, NAN, &t));
+                 x3pio_transformation_to_axis_angle(NULL, axis, &angle,
+                                                    X3PIO_ANGLE_DEGREES));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_transformation_from_axis_angle(NULL, 1.0, &t));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_transformation_from_axis_angle(z, 1.0, NULL));
+                 x3pio_transformation_to_axis_angle(&t, NULL, &angle,
+                                                    X3PIO_ANGLE_DEGREES));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_to_axis_angle(
+                                         &t, axis, NULL, X3PIO_ANGLE_DEGREES));
 }
 
 static void test_compose_and_invert(void)
@@ -211,6 +284,73 @@ static void test_matrix(void)
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
                  x3pio_transformation_from_matrix(NULL, &back));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_transformation_from_matrix(m, NULL));
+}
+
+static void test_quaternion(void)
+{
+    /* A quarter turn about z. */
+    const double s = sqrt(0.5);
+    const double quarter[4] = {s, 0, 0, s};
+    x3pio_transformation t;
+    CHECK_OK(x3pio_transformation_from_quaternion(quarter, &t));
+    const x3pio_transformation expected = turned(0, 0, 1, PI / 2);
+    check_transformation(&t, &expected, 1e-15);
+    /* Any length, and the sign of the quaternion does not matter. */
+    const double scaled[4] = {-2 * s, 0, 0, -2 * s};
+    x3pio_transformation u;
+    CHECK_OK(x3pio_transformation_from_quaternion(scaled, &u));
+    check_transformation(&u, &expected, 1e-15);
+
+    /* The way back gives the quaternion of the length 1 with w not negative. */
+    double q[4];
+    CHECK_OK(x3pio_transformation_to_quaternion(&u, q));
+    CHECK_NEAR(q[0], s, 1e-15);
+    CHECK_NEAR(q[3], s, 1e-15);
+    CHECK_NEAR(q[1], 0.0, 1e-15);
+
+    /* Every branch of the conversion, including half turns about each axis. */
+    const double axes[][3] = {{1, 0, 0}, {0, 1, 0},    {0, 0, 1},
+                              {1, 2, 3}, {-1, 0.5, 2}, {0, 1, 1}};
+    const double angles[] = {0.0, 0.3, 1.5, PI / 2, 2.5, PI, -2.8};
+    for (size_t a = 0; a < sizeof axes / sizeof axes[0]; ++a)
+    {
+        for (size_t k = 0; k < sizeof angles / sizeof angles[0]; ++k)
+        {
+            x3pio_transformation original;
+            CHECK_OK(x3pio_transformation_from_axis_angle(
+                axes[a], angles[k], X3PIO_ANGLE_RADIANS, &original));
+            double quaternion[4];
+            CHECK_OK(x3pio_transformation_to_quaternion(&original, quaternion));
+            CHECK_NEAR(quaternion[0] * quaternion[0]
+                           + quaternion[1] * quaternion[1]
+                           + quaternion[2] * quaternion[2]
+                           + quaternion[3] * quaternion[3],
+                       1.0, 1e-14);
+            CHECK(quaternion[0] >= 0.0);
+            x3pio_transformation back;
+            CHECK_OK(x3pio_transformation_from_quaternion(quaternion, &back));
+            check_transformation(&back, &original, 1e-13);
+        }
+    }
+
+    const double zero[4] = {0, 0, 0, 0};
+    const double nan_quaternion[4] = {1, 0, NAN, 0};
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_quaternion(zero, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_quaternion(nan_quaternion, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_quaternion(NULL, &t));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_from_quaternion(quarter, NULL));
+    x3pio_transformation mirror = x3pio_transformation_identity();
+    mirror.rotation[0] = -1.0;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_to_quaternion(&mirror, q));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_to_quaternion(NULL, q));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_transformation_to_quaternion(&t, NULL));
 }
 
 static void test_frame(void)
@@ -464,8 +604,10 @@ int main(void)
 {
     test_validity();
     test_axis_angle();
+    test_units();
     test_compose_and_invert();
     test_matrix();
+    test_quaternion();
     test_frame();
     test_document();
     test_measurement();

@@ -33,10 +33,10 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
     }
-    const double angle = numbers[0] * 3.14159265358979323846 / 180.0;
     x3pio_transformation correction;
     const double z_axis[3] = {0.0, 0.0, 1.0};
-    x3pio_transformation_from_axis_angle(z_axis, angle, &correction);
+    x3pio_transformation_from_axis_angle(z_axis, numbers[0],
+                                         X3PIO_ANGLE_DEGREES, &correction);
     for (size_t k = 0; k < 3; ++k)
     {
         correction.offset[k] = 1e-3 * numbers[1 + k];

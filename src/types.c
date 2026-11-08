@@ -188,14 +188,33 @@ x3pio_status x3pio_transformation_invert(const x3pio_transformation *t,
     return X3PIO_OK;
 }
 
+/* The number of the unit in a full turn, or 0 for something that is not a
+ * unit. */
+static double turn_in(x3pio_angle_unit unit)
+{
+    switch (unit)
+    {
+    case X3PIO_ANGLE_RADIANS:
+        return 2.0 * 3.14159265358979323846;
+    case X3PIO_ANGLE_DEGREES:
+        return 360.0;
+    case X3PIO_ANGLE_GRADIANS:
+        return 400.0;
+    }
+    return 0.0;
+}
+
 x3pio_status x3pio_transformation_from_axis_angle(const double axis[3],
                                                   double angle,
+                                                  x3pio_angle_unit unit,
                                                   x3pio_transformation *result)
 {
-    if (axis == NULL || result == NULL || !isfinite(angle))
+    const double turn = turn_in(unit);
+    if (axis == NULL || result == NULL || !isfinite(angle) || turn == 0.0)
     {
         return X3PIO_ERR_ARGUMENT;
     }
+    angle = angle / turn * 2.0 * 3.14159265358979323846;
     const double length =
         sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
     if (!isfinite(length) || length == 0.0)
@@ -215,6 +234,34 @@ x3pio_status x3pio_transformation_from_axis_angle(const double axis[3],
         z * x * t - y * s, z * y * t + x * s, c + z * z * t};
     *result = x3pio_transformation_identity();
     memcpy(result->rotation, rotation, sizeof rotation);
+    return X3PIO_OK;
+}
+
+x3pio_status x3pio_transformation_to_axis_angle(const x3pio_transformation *t,
+                                                double axis[3], double *angle,
+                                                x3pio_angle_unit unit)
+{
+    const double turn = turn_in(unit);
+    double q[4];
+    if (axis == NULL || angle == NULL || turn == 0.0
+        || x3pio_transformation_to_quaternion(t, q) != X3PIO_OK)
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    /* The scalar part is not negative, so the angle is at most a half turn. */
+    const double sine = sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (sine < 1e-15)
+    {
+        axis[0] = 0.0;
+        axis[1] = 0.0;
+        axis[2] = 1.0;
+        *angle = 0.0;
+        return X3PIO_OK;
+    }
+    axis[0] = q[1] / sine;
+    axis[1] = q[2] / sine;
+    axis[2] = q[3] / sine;
+    *angle = 2.0 * atan2(sine, q[0]) / (2.0 * 3.14159265358979323846) * turn;
     return X3PIO_OK;
 }
 
@@ -266,6 +313,113 @@ x3pio_status x3pio_transformation_from_frame(const double origin[3],
         result->rotation[3 * i + 1] = y[i];
         result->rotation[3 * i + 2] = z[i];
         result->offset[i] = origin[i];
+    }
+    return X3PIO_OK;
+}
+
+x3pio_status x3pio_transformation_from_quaternion(const double q[4],
+                                                  x3pio_transformation *result)
+{
+    if (q == NULL || result == NULL)
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    for (size_t i = 0; i < 4; ++i)
+    {
+        if (!isfinite(q[i]))
+        {
+            return X3PIO_ERR_ARGUMENT;
+        }
+    }
+    const double length =
+        sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (!isfinite(length) || length == 0.0)
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    const double w = q[0] / length;
+    const double x = q[1] / length;
+    const double y = q[2] / length;
+    const double z = q[3] / length;
+    const double rotation[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - w * z),
+                                2 * (x * z + w * y),     2 * (x * y + w * z),
+                                1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                                2 * (x * z - w * y),     2 * (y * z + w * x),
+                                1 - 2 * (x * x + y * y)};
+    *result = x3pio_transformation_identity();
+    memcpy(result->rotation, rotation, sizeof rotation);
+    return X3PIO_OK;
+}
+
+x3pio_status x3pio_transformation_to_quaternion(const x3pio_transformation *t,
+                                                double q[4])
+{
+    if (t == NULL || q == NULL || !x3pio_transformation_is_valid(t, NULL))
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    const double *r = t->rotation;
+    const double trace = r[0] + r[4] + r[8];
+    double w;
+    double x;
+    double y;
+    double z;
+    /* The largest of the four squares gives the best conditioned divisor. */
+    if (trace > r[0] && trace > r[4] && trace > r[8])
+    {
+        const double s = 2.0 * sqrt(1.0 + trace);
+        w = 0.25 * s;
+        x = (r[7] - r[5]) / s;
+        y = (r[2] - r[6]) / s;
+        z = (r[3] - r[1]) / s;
+    }
+    else if (r[0] >= r[4] && r[0] >= r[8])
+    {
+        const double s = 2.0 * sqrt(1.0 + r[0] - r[4] - r[8]);
+        w = (r[7] - r[5]) / s;
+        x = 0.25 * s;
+        y = (r[1] + r[3]) / s;
+        z = (r[2] + r[6]) / s;
+    }
+    else if (r[4] >= r[8])
+    {
+        const double s = 2.0 * sqrt(1.0 + r[4] - r[0] - r[8]);
+        w = (r[2] - r[6]) / s;
+        x = (r[1] + r[3]) / s;
+        y = 0.25 * s;
+        z = (r[5] + r[7]) / s;
+    }
+    else
+    {
+        const double s = 2.0 * sqrt(1.0 + r[8] - r[0] - r[4]);
+        w = (r[3] - r[1]) / s;
+        x = (r[2] + r[6]) / s;
+        y = (r[5] + r[7]) / s;
+        z = 0.25 * s;
+    }
+    const double length = sqrt(w * w + x * x + y * y + z * z);
+    q[0] = w / length;
+    q[1] = x / length;
+    q[2] = y / length;
+    q[3] = z / length;
+    /* q and -q are the same rotation: the scalar part is not negative, and for
+     * a half turn, whose scalar part is 0 up to rounding, the first number
+     * that is not 0 is positive. */
+    if (fabs(q[0]) < 1e-12)
+    {
+        q[0] = 0.0;
+    }
+    size_t first = 0;
+    while (first < 3 && fabs(q[first]) < 1e-12)
+    {
+        ++first;
+    }
+    if (q[first] < 0.0)
+    {
+        for (size_t i = 0; i < 4; ++i)
+        {
+            q[i] = -q[i];
+        }
     }
     return X3PIO_OK;
 }
