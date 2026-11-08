@@ -6,8 +6,10 @@
 #include <stdlib.h>
 
 /* Reads the numbers of a file of int16_t as they are stored, with the mask of
- * the points that were measured, and converts one row to metres with the
- * increment of the file. The file must store its z coordinates in int16_t. */
+ * the points that were measured, and converts the first measured ones to metres
+ * with the increment of the file. The file must store its z coordinates in
+ * int16_t.
+ */
 int main(int argc, char **argv)
 {
     if (argc != 2)
@@ -32,7 +34,6 @@ int main(int argc, char **argv)
         x3pio_reader_free(reader);
         return EXIT_FAILURE;
     }
-    const x3pio_dimensions size = x3pio_document_dimensions(document);
     const size_t count = x3pio_document_point_count(document);
     int16_t *counts = malloc(count * sizeof *counts);
     unsigned char *mask = malloc(count);
@@ -57,12 +58,37 @@ int main(int argc, char **argv)
         }
         printf("%zu of %zu points measured, a count is %g m\n", measured, count,
                z_axis.increment);
-        /* The conversion needs the document and no reader. */
+        /* The conversion needs the document and no reader. It does not look at
+         * the mask: a point that was not measured is stored as 0. The first
+         * measured point is where the numbers start to mean something. */
+        size_t start = 0;
+        while (start < count && mask[start] == 0)
+        {
+            ++start;
+        }
+        const size_t shown = count - start < 8 ? count - start : 8;
         double metres[8];
-        x3pio_decode_values(document, X3PIO_Z, counts + 5 * size.size_x + 40, 8,
-                            x3pio_layout_packed(X3PIO_TYPE_DOUBLE), metres);
-        printf("eight z coordinates of v = 5: %g %g ... %g m\n", metres[0],
-               metres[1], metres[7]);
+        if (shown > 0
+            && x3pio_decode_values(document, X3PIO_Z, counts + start, shown,
+                                   x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
+                                   metres)
+                   == X3PIO_OK)
+        {
+            printf("z coordinates in metres of the points %zu to %zu:", start,
+                   start + shown - 1);
+            for (size_t i = 0; i < shown; ++i)
+            {
+                if (mask[start + i] != 0)
+                {
+                    printf(" %g", metres[i]);
+                }
+                else
+                {
+                    printf(" -");
+                }
+            }
+            printf("\n");
+        }
     }
     else
     {
