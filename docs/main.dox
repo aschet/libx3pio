@@ -170,6 +170,13 @@
  * the one the data set belongs to: the coordinate system of the part, of the
  * machine, or of a model.
  *
+ * The view system is the one of the instrument, and many instruments measure the
+ * z coordinates of the points at predefined x and y positions in it. That is
+ * what incremental x and y axes store: nominal positions on a grid, and a
+ * measurement only in z. A procedure that measures x and y as well, such as a
+ * scan on a coordinate measuring machine or the probing of single points,
+ * stores them with absolute axes or as a point cloud.
+ *
  * Direction matters. The transformation takes view coordinates to global ones:
  * `global = R * view + O`. Measurement programs often state an alignment the
  * other way round, as the transformation of the machine system to the system of
