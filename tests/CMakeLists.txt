@@ -46,7 +46,6 @@ x3pio_add_test(test_missing)
 x3pio_add_test(test_transformation)
 x3pio_add_test(test_samples)
 x3pio_add_test(test_tolerance)
-x3pio_add_test(test_allocator)
 x3pio_add_test(test_files)
 # More than 4 GiB of point data, which needs zip64. It runs only if the
 # environment variable X3PIO_LARGE_TESTS is set, and is skipped otherwise.

@@ -357,7 +357,7 @@ static void check_sample(const char *base, const expectation *e,
                 CHECK_OK(x3pio_reader_create(&reader));
                 CHECK_OK(x3pio_open_file(reader, path));
                 x3pio_buffer out;
-                x3pio_buffer_init(&out, x3pio_default_allocator());
+                x3pio_buffer_init(&out);
                 rewrite(reader, revision, storage, &out);
                 x3pio_reader_free(reader);
 
@@ -478,7 +478,7 @@ static void test_standard_example(void)
     archive_put(&a, "main.xml", xml, size);
     archive_fix_checksum(&a);
     x3pio_buffer zip;
-    x3pio_buffer_init(&zip, x3pio_default_allocator());
+    x3pio_buffer_init(&zip);
     CHECK(archive_zip(&a, &zip));
     x3pio_reader *reader = NULL;
     CHECK_OK(x3pio_reader_create(&reader));

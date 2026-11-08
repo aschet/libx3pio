@@ -89,8 +89,8 @@ static void test_disk(void)
     /* The same file written to memory is the same bytes. */
     x3pio_buffer on_disk;
     x3pio_buffer in_memory;
-    x3pio_buffer_init(&on_disk, x3pio_default_allocator());
-    x3pio_buffer_init(&in_memory, x3pio_default_allocator());
+    x3pio_buffer_init(&on_disk);
+    x3pio_buffer_init(&in_memory);
     CHECK(read_whole_file(path, &on_disk));
     CHECK_OK(x3pio_writer_create(&writer));
     CHECK_OK(create_in_buffer(writer, doc, &in_memory));
@@ -236,7 +236,7 @@ static void test_memory_writer(void)
     CHECK_STATUS(X3PIO_ERR_STATE, x3pio_writer_memory(to_disk, &data, &size));
     x3pio_writer_free(to_disk);
     x3pio_buffer on_disk;
-    x3pio_buffer_init(&on_disk, x3pio_default_allocator());
+    x3pio_buffer_init(&on_disk);
     CHECK(read_whole_file(path, &on_disk));
     remove_file(path);
     CHECK_OK(x3pio_writer_memory(writer, &data, &size));
@@ -338,7 +338,7 @@ static void test_vendor_files_amd1(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     const x3pio_compression store = {X3PIO_COMPRESS_STORE, 0};
     /* The identifier of a file is the vendor, a slash and the path. */
@@ -546,7 +546,7 @@ static void test_vendor_rules(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     CHECK_OK(x3pio_add_vendor_file(writer, "http://a.b", "c", "same", 4, NULL));
     /* The scheme is not part of the name. */
@@ -589,7 +589,7 @@ static void test_vendor_rules(void)
     CHECK_OK(x3pio_writer_create(&writer));
     CHECK_OK(x3pio_writer_set_storage(writer, X3PIO_STORAGE_TEXT));
     x3pio_buffer text;
-    x3pio_buffer_init(&text, x3pio_default_allocator());
+    x3pio_buffer_init(&text);
     CHECK_OK(create_in_buffer(writer, doc, &text));
     CHECK_OK(x3pio_add_vendor_file(writer, "http://www.vendor.com/x",
                                    "settings.ini", "a=1\n", 4, NULL));
@@ -599,7 +599,7 @@ static void test_vendor_rules(void)
     archive_put(&a, "bindata/data.bin", "stale", 5);
     archive_put(&a, "bindata/valid.bin", "stale", 5);
     x3pio_buffer changed;
-    x3pio_buffer_init(&changed, x3pio_default_allocator());
+    x3pio_buffer_init(&changed);
     CHECK(archive_zip(&a, &changed));
     archive_free(&a);
     CHECK_OK(x3pio_reader_create(&reader));
@@ -618,7 +618,7 @@ static void test_vendor_files_2017(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     /* By identifier needs the vendor, which the first file fixes. */
     CHECK_STATUS(
@@ -765,7 +765,7 @@ static size_t file_size_with(const x3pio_compression *compression, archive *a)
         CHECK_OK(x3pio_writer_set_compression(writer, compression));
     }
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     CHECK_OK(x3pio_write_z(writer, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
     CHECK_OK(x3pio_end_file(writer));
@@ -834,7 +834,7 @@ static void test_compression(void)
 static void test_reader_states(void)
 {
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     file_spec spec = default_spec();
     create_base_file(&spec, &bytes);
     x3pio_reader *reader = NULL;
@@ -931,7 +931,7 @@ static void test_writer_states(void)
                  x3pio_writer_set_storage(writer, (x3pio_storage)9));
 
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(x3pio_writer_set_chunk(writer, 5));
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     CHECK_STATUS(X3PIO_ERR_STATE, create_in_buffer(writer, doc, &bytes));
@@ -986,7 +986,7 @@ static void test_damage(void)
     file_spec spec = default_spec();
     spec.compression = (x3pio_compression){X3PIO_COMPRESS_STORE, 0};
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     create_base_file(&spec, &bytes);
     archive a = {0};
     CHECK(archive_unzip(&a, bytes.data, bytes.size));
@@ -1007,7 +1007,7 @@ static void test_damage(void)
 
     /* A byte of the file of the vendor is changed: only that member is lost. */
     x3pio_buffer damaged;
-    x3pio_buffer_init(&damaged, x3pio_default_allocator());
+    x3pio_buffer_init(&damaged);
     x3pio_buffer_append(&damaged, bytes.data, bytes.size);
     unsigned char *hit = NULL;
     for (size_t i = 0; i + sizeof pattern <= damaged.size; ++i)
@@ -1036,7 +1036,7 @@ static void test_damage(void)
 
     /* A byte of the points is changed: the vendor file is still read. */
     x3pio_buffer_free(&damaged);
-    x3pio_buffer_init(&damaged, x3pio_default_allocator());
+    x3pio_buffer_init(&damaged);
     x3pio_buffer_append(&damaged, bytes.data, bytes.size);
     /* The points are little-endian floats in the file. */
     unsigned char needle[4];

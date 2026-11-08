@@ -16,7 +16,7 @@
 
 #include <x3pio/file.h>
 
-#include "allocator.h"
+#include "allocate.h"
 #include "reader.h"
 #include "writer.h"
 
@@ -25,9 +25,8 @@
 
 #include <limits.h>
 
-/* The UTF-8 of a path of wide characters, released with the allocator. */
-static x3pio_status utf8_of(const x3pio_allocator *allocator,
-                            const wchar_t *path, const char **message,
+/* The UTF-8 of a path of wide characters. */
+static x3pio_status utf8_of(const wchar_t *path, const char **message,
                             char **utf8)
 {
     *utf8 = NULL;
@@ -38,7 +37,7 @@ static x3pio_status utf8_of(const x3pio_allocator *allocator,
         return x3pio_fail(message, X3PIO_ERR_ARGUMENT,
                           "The path is not valid UTF-16");
     }
-    char *out = x3pio_allocate(allocator, (size_t)size);
+    char *out = x3pio_allocate((size_t)size);
     if (out == NULL)
     {
         return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");
@@ -47,7 +46,7 @@ static x3pio_status utf8_of(const x3pio_allocator *allocator,
                             NULL, NULL)
         != size)
     {
-        x3pio_release(allocator, out);
+        free(out);
         return x3pio_fail(message, X3PIO_ERR_ARGUMENT,
                           "The path is not valid UTF-16");
     }
@@ -62,15 +61,14 @@ x3pio_status x3pio_open_wfile(x3pio_reader *reader, const wchar_t *path)
         return X3PIO_ERR_ARGUMENT;
     }
     char *utf8 = NULL;
-    x3pio_status status =
-        utf8_of(&reader->allocator, path, &reader->message, &utf8);
+    x3pio_status status = utf8_of(path, &reader->message, &utf8);
     if (status != X3PIO_OK)
     {
         return status;
     }
     /* The reader keeps a copy of the path. */
     status = x3pio_open_file(reader, utf8);
-    x3pio_release(&reader->allocator, utf8);
+    free(utf8);
     return status;
 }
 
@@ -82,14 +80,13 @@ x3pio_status x3pio_create_wfile(x3pio_writer *writer, const wchar_t *path,
         return X3PIO_ERR_ARGUMENT;
     }
     char *utf8 = NULL;
-    x3pio_status status =
-        utf8_of(&writer->allocator, path, &writer->message, &utf8);
+    x3pio_status status = utf8_of(path, &writer->message, &utf8);
     if (status != X3PIO_OK)
     {
         return status;
     }
     /* The file is open when the call returns. */
     status = x3pio_create_file(writer, utf8, document);
-    x3pio_release(&writer->allocator, utf8);
+    free(utf8);
     return status;
 }

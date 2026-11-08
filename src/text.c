@@ -14,6 +14,7 @@
  */
 
 #include "text.h"
+#include "allocate.h"
 #include <locale.h>
 #include <math.h>
 
@@ -46,10 +47,9 @@ bool x3pio_equals_nocase(const char *text, size_t size, const char *other)
     return true;
 }
 
-char *x3pio_copy_text(const x3pio_allocator *allocator, const char *text,
-                      size_t size)
+char *x3pio_copy_text(const char *text, size_t size)
 {
-    char *copy = x3pio_allocate(allocator, size + 1);
+    char *copy = x3pio_allocate(size + 1);
     if (copy != NULL)
     {
         if (size > 0)
@@ -61,9 +61,9 @@ char *x3pio_copy_text(const x3pio_allocator *allocator, const char *text,
     return copy;
 }
 
-char *x3pio_strdup(const x3pio_allocator *allocator, const char *text)
+char *x3pio_strdup(const char *text)
 {
-    return x3pio_copy_text(allocator, text, strlen(text));
+    return x3pio_copy_text(text, strlen(text));
 }
 
 x3pio_decimal_point x3pio_decimal_point_now(void)

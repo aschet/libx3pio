@@ -9,7 +9,7 @@
  * @brief Reading of the points into the buffers of the program.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "matrix.h"
 #include "reader.h"
 #include "samples.h"
@@ -18,22 +18,21 @@
 
 x3pio_status x3pio_reader_prepare(x3pio_reader *reader)
 {
-    const x3pio_allocator *a = &reader->allocator;
     const size_t n = reader->chunk;
     size_t record = x3pio_document_record_size(reader->document);
     if (record == 0)
     {
         record = 1;
     }
-    reader->bytes = x3pio_allocate_array(a, n, record);
-    reader->flag_values = x3pio_allocate_array(a, n, sizeof(double));
-    reader->flags = x3pio_allocate(a, n);
+    reader->bytes = x3pio_allocate_array(n, record);
+    reader->flag_values = x3pio_allocate_array(n, sizeof(double));
+    reader->flags = x3pio_allocate(n);
     bool ok = reader->bytes != NULL && reader->flag_values != NULL
               && reader->flags != NULL;
     for (size_t k = 0; k < 3; ++k)
     {
-        reader->raw[k] = x3pio_allocate_array(a, n, sizeof(double));
-        reader->values[k] = x3pio_allocate_array(a, n, sizeof(double));
+        reader->raw[k] = x3pio_allocate_array(n, sizeof(double));
+        reader->values[k] = x3pio_allocate_array(n, sizeof(double));
         ok = ok && reader->raw[k] != NULL && reader->values[k] != NULL;
     }
     if (!ok)
@@ -44,9 +43,9 @@ x3pio_status x3pio_reader_prepare(x3pio_reader *reader)
      * nothing. */
     if (reader->document->binary)
     {
-        const x3pio_status status = x3pio_zip_entry_open(
-            &reader->source, &reader->allocator, reader->point_name,
-            &reader->entry, &reader->message);
+        const x3pio_status status =
+            x3pio_zip_entry_open(&reader->source, reader->point_name,
+                                 &reader->entry, &reader->message);
         if (status != X3PIO_OK)
         {
             return status;

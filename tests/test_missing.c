@@ -62,8 +62,8 @@ static void test_floats(void)
         }
         x3pio_buffer by_mask;
         x3pio_buffer by_nan;
-        x3pio_buffer_init(&by_mask, x3pio_default_allocator());
-        x3pio_buffer_init(&by_nan, x3pio_default_allocator());
+        x3pio_buffer_init(&by_mask);
+        x3pio_buffer_init(&by_nan);
 
         x3pio_writer *writer = NULL;
         CHECK_OK(x3pio_writer_create(&writer));
@@ -144,7 +144,7 @@ static void test_integer_value_of_missing_points(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     CHECK_OK(x3pio_write_z(writer, packed(X3PIO_TYPE_DOUBLE), heights));
     CHECK_OK(x3pio_end_file(writer));
@@ -184,7 +184,7 @@ static void test_integer_mask(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     x3pio_const_fields from;
     x3pio_const_fields_init(&from);
@@ -295,7 +295,7 @@ static void test_integers_stay_integers(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     x3pio_const_fields from;
     x3pio_const_fields_init(&from);
@@ -363,7 +363,7 @@ static void test_absolute_axes(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     x3pio_const_fields from;
     x3pio_const_fields_init(&from);

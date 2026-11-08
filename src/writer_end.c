@@ -9,7 +9,6 @@
  * @brief Ending a file: main.xml, the checksum and the rest of the container.
  */
 
-#include "allocator.h"
 #include "text.h"
 #include "vendor.h"
 #include "writer.h"
@@ -53,7 +52,6 @@ x3pio_status x3pio_writer_finish(x3pio_writer *writer)
 {
     x3pio_document *out = writer->document;
     x3pio_status status = X3PIO_OK;
-    const x3pio_allocator *a = &writer->allocator;
     if (writer->storage == X3PIO_STORAGE_BINARY)
     {
         if (writer->data_started)
@@ -64,9 +62,9 @@ x3pio_status x3pio_writer_finish(x3pio_writer *writer)
         char digest[X3PIO_MD5_HEX_SIZE];
         x3pio_md5_hex(&writer->hash, digest);
         out->binary = true;
-        bool ok = x3pio_document_assign(out, &out->point_path, X3PIO_DATA_FILE,
+        bool ok = x3pio_document_assign(&out->point_path, X3PIO_DATA_FILE,
                                         strlen(X3PIO_DATA_FILE))
-                  && x3pio_document_assign(out, &out->point_md5, digest, 32);
+                  && x3pio_document_assign(&out->point_md5, digest, 32);
         /* The file of validity is needed for integers, which have no NaN. */
         bool integer = false;
         for (size_t k = 0; k < 3; ++k)
@@ -88,10 +86,9 @@ x3pio_status x3pio_writer_finish(x3pio_writer *writer)
             }
             char valid_digest[X3PIO_MD5_HEX_SIZE];
             x3pio_md5_of(writer->bits, bytes, valid_digest);
-            ok = x3pio_document_assign(out, &out->valid_path, X3PIO_VALID_FILE,
+            ok = x3pio_document_assign(&out->valid_path, X3PIO_VALID_FILE,
                                        strlen(X3PIO_VALID_FILE))
-                 && x3pio_document_assign(out, &out->valid_md5, valid_digest,
-                                          32);
+                 && x3pio_document_assign(&out->valid_md5, valid_digest, 32);
             if (ok)
             {
                 status = put_member(writer, X3PIO_VALID_FILE, writer->bits,
@@ -112,7 +109,7 @@ x3pio_status x3pio_writer_finish(x3pio_writer *writer)
         out->text_valid = writer->missing_seen ? writer->text_valid : NULL;
         if (!writer->missing_seen)
         {
-            x3pio_release(a, writer->text_valid);
+            free(writer->text_valid);
         }
         /* The document owns the numbers now. */
         writer->text_values = NULL;
@@ -131,7 +128,7 @@ x3pio_status x3pio_writer_finish(x3pio_writer *writer)
                               "Out of memory");
         }
     }
-    if (!x3pio_document_assign(out, &out->checksum_file, X3PIO_CHECKSUM_FILE,
+    if (!x3pio_document_assign(&out->checksum_file, X3PIO_CHECKSUM_FILE,
                                strlen(X3PIO_CHECKSUM_FILE)))
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");

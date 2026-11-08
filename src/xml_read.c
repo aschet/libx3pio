@@ -9,8 +9,7 @@
  * @brief Reading main.xml with Expat: the parse, fed in chunks.
  */
 
-#include "allocator.h"
-#include "expat_memory.h"
+#include "allocate.h"
 #include "text.h"
 #include "xml.h"
 #include "xml_state.h"
@@ -19,40 +18,36 @@ static void release_state(state *s)
 {
     for (int i = 0; i < L_COUNT; ++i)
     {
-        x3pio_release(s->allocator, s->leaves[i]);
+        free(s->leaves[i]);
     }
-    x3pio_release(s->allocator, s->values);
-    x3pio_release(s->allocator, s->counts);
+    free(s->values);
+    free(s->counts);
     x3pio_buffer_free(&s->text);
 }
 
-x3pio_status x3pio_xml_parse(const x3pio_allocator *allocator,
-                             x3pio_xml_pull pull, void *user,
+x3pio_status x3pio_xml_parse(x3pio_xml_pull pull, void *user,
                              x3pio_document **document, const char **message)
 {
     *document = NULL;
     state s = {0};
-    s.allocator = allocator;
     s.message = message;
     s.collecting = -1;
     s.point = x3pio_decimal_point_now();
-    x3pio_buffer_init(&s.text, allocator);
-    s.document = x3pio_document_allocate(allocator);
-    unsigned char *chunk = x3pio_allocate(allocator, PARSE_CHUNK);
+    x3pio_buffer_init(&s.text);
+    s.document = x3pio_document_allocate();
+    unsigned char *chunk = x3pio_allocate(PARSE_CHUNK);
     if (s.document == NULL || chunk == NULL)
     {
         x3pio_document_free(s.document);
-        x3pio_release(allocator, chunk);
+        free(chunk);
         return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");
     }
 
-    const x3pio_allocator *saved = x3pio_expat_enter(allocator);
-    s.parser = XML_ParserCreate_MM(NULL, x3pio_expat_suite(), NULL);
+    s.parser = XML_ParserCreate(NULL);
     if (s.parser == NULL)
     {
-        x3pio_expat_leave(saved);
         x3pio_document_free(s.document);
-        x3pio_release(allocator, chunk);
+        free(chunk);
         return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");
     }
     XML_SetUserData(s.parser, &s);
@@ -70,10 +65,8 @@ x3pio_status x3pio_xml_parse(const x3pio_allocator *allocator,
             break;
         }
         const bool last = got == 0;
-        x3pio_expat_enter(allocator);
         const enum XML_Status parsed =
             XML_Parse(s.parser, (const char *)chunk, (int)got, last ? 1 : 0);
-        x3pio_expat_leave(saved);
         if (s.status != X3PIO_OK)
         {
             status = s.status;
@@ -97,10 +90,8 @@ x3pio_status x3pio_xml_parse(const x3pio_allocator *allocator,
     {
         status = x3pio_xml_finish(&s);
     }
-    x3pio_expat_enter(allocator);
     XML_ParserFree(s.parser);
-    x3pio_expat_leave(saved);
-    x3pio_release(allocator, chunk);
+    free(chunk);
     release_state(&s);
     if (status != X3PIO_OK)
     {

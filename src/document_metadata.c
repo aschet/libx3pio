@@ -9,7 +9,6 @@
  * @brief The metadata of a document: who created the data, when, and with what.
  */
 
-#include "allocator.h"
 #include "document.h"
 #include "text.h"
 #include "timestamp.h"
@@ -27,13 +26,13 @@ void x3pio_document_clear_metadata(x3pio_document *document)
     {
         return;
     }
-    x3pio_document_release_text(document, &document->creator);
-    x3pio_document_release_text(document, &document->manufacturer);
-    x3pio_document_release_text(document, &document->model);
-    x3pio_document_release_text(document, &document->serial);
-    x3pio_document_release_text(document, &document->version);
-    x3pio_document_release_text(document, &document->probing_identification);
-    x3pio_document_release_text(document, &document->comment);
+    x3pio_document_release_text(&document->creator);
+    x3pio_document_release_text(&document->manufacturer);
+    x3pio_document_release_text(&document->model);
+    x3pio_document_release_text(&document->serial);
+    x3pio_document_release_text(&document->version);
+    x3pio_document_release_text(&document->probing_identification);
+    x3pio_document_release_text(&document->comment);
     document->has_metadata = false;
     document->has_date = false;
     document->has_calibration = false;
@@ -48,7 +47,7 @@ static x3pio_status set_text(x3pio_document *document, char **field,
     {
         return X3PIO_ERR_ARGUMENT;
     }
-    if (!x3pio_document_assign(document, field, text, strlen(text)))
+    if (!x3pio_document_assign(field, text, strlen(text)))
     {
         return X3PIO_ERR_MEMORY;
     }

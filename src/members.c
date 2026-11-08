@@ -10,7 +10,7 @@
  */
 
 #include "members.h"
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "vendor.h"
 
@@ -57,9 +57,9 @@ static bool is_junk(const char *name)
 }
 
 /* The name as links write it: slashes, and without leading "./". */
-static char *normalized_name(const x3pio_allocator *allocator, const char *raw)
+static char *normalized_name(const char *raw)
 {
-    char *name = x3pio_strdup(allocator, raw);
+    char *name = x3pio_strdup(raw);
     if (name == NULL)
     {
         return NULL;
@@ -87,11 +87,11 @@ void x3pio_member_index_free(x3pio_member_index *index)
 {
     for (size_t i = 0; i < index->count; ++i)
     {
-        x3pio_release(&index->allocator, index->members[i].stored);
-        x3pio_release(&index->allocator, index->members[i].name);
+        free(index->members[i].stored);
+        free(index->members[i].name);
     }
-    x3pio_release(&index->allocator, index->members);
-    x3pio_release(&index->allocator, index->prefix);
+    free(index->members);
+    free(index->prefix);
     index->members = NULL;
     index->prefix = NULL;
     index->count = 0;
@@ -128,14 +128,12 @@ static const char *find_main(const x3pio_member_index *index)
 }
 
 x3pio_status x3pio_member_index_build(x3pio_member_index *index,
-                                      const x3pio_allocator *allocator,
                                       char *const *names, size_t count,
                                       const char **message)
 {
-    *index = (x3pio_member_index){.allocator = *allocator};
-    index->prefix = x3pio_strdup(allocator, "");
-    index->members =
-        x3pio_allocate_array(allocator, count, sizeof(x3pio_member));
+    *index = (x3pio_member_index){0};
+    index->prefix = x3pio_strdup("");
+    index->members = x3pio_allocate_array(count, sizeof(x3pio_member));
     if (index->prefix == NULL || index->members == NULL)
     {
         x3pio_member_index_free(index);
@@ -143,7 +141,7 @@ x3pio_status x3pio_member_index_build(x3pio_member_index *index,
     }
     for (size_t i = 0; i < count; ++i)
     {
-        char *name = normalized_name(allocator, names[i]);
+        char *name = normalized_name(names[i]);
         if (name == NULL)
         {
             x3pio_member_index_free(index);
@@ -152,13 +150,13 @@ x3pio_status x3pio_member_index_build(x3pio_member_index *index,
         const size_t length = strlen(name);
         if (length == 0 || name[length - 1] == '/' || is_junk(name))
         {
-            x3pio_release(allocator, name);
+            free(name);
             continue;
         }
-        char *stored = x3pio_strdup(allocator, names[i]);
+        char *stored = x3pio_strdup(names[i]);
         if (stored == NULL)
         {
-            x3pio_release(allocator, name);
+            free(name);
             x3pio_member_index_free(index);
             return X3PIO_ERR_MEMORY;
         }
@@ -199,13 +197,13 @@ x3pio_status x3pio_member_index_build(x3pio_member_index *index,
     }
     const size_t prefix_size =
         (size_t)(strchr(folder_name, '/') - folder_name) + 1;
-    char *prefix = x3pio_copy_text(allocator, folder_name, prefix_size);
+    char *prefix = x3pio_copy_text(folder_name, prefix_size);
     if (prefix == NULL)
     {
         x3pio_member_index_free(index);
         return X3PIO_ERR_MEMORY;
     }
-    x3pio_release(allocator, index->prefix);
+    free(index->prefix);
     index->prefix = prefix;
     index->main_stored = folder_main;
     return X3PIO_OK;

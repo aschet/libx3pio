@@ -9,7 +9,7 @@
  * @brief Writing of a zip file with minizip-ng.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "memory_stream.h"
 #include "minizip.h"
 #include "text.h"
@@ -17,7 +17,6 @@
 
 struct x3pio_zip_writer
 {
-    x3pio_allocator allocator;
     void *writer;
     /* The stream of a zip file in memory, which has to outlive the writer. */
     void *stream;
@@ -51,18 +50,18 @@ static void configure(void *writer)
     mz_zip_writer_set_compress_level(writer, MZ_COMPRESS_LEVEL_DEFAULT);
 }
 
-static x3pio_zip_writer *create(const x3pio_allocator *allocator)
+static x3pio_zip_writer *create(void)
 {
-    x3pio_zip_writer *w = x3pio_allocate(allocator, sizeof *w);
+    x3pio_zip_writer *w = x3pio_allocate(sizeof *w);
     if (w == NULL)
     {
         return NULL;
     }
-    *w = (x3pio_zip_writer){.allocator = *allocator};
+    *w = (x3pio_zip_writer){0};
     w->writer = mz_zip_writer_create();
     if (w->writer == NULL)
     {
-        x3pio_release(allocator, w);
+        free(w);
         return NULL;
     }
     configure(w->writer);
@@ -81,17 +80,15 @@ void x3pio_zip_writer_free(x3pio_zip_writer *writer)
     }
     /* The writer is gone, and with it its use of the stream. */
     x3pio_memory_stream_free(writer->stream);
-    const x3pio_allocator allocator = writer->allocator;
-    x3pio_release(&allocator, writer);
+    free(writer);
 }
 
-x3pio_status x3pio_zip_writer_open_file(const x3pio_allocator *allocator,
-                                        const char *path,
+x3pio_status x3pio_zip_writer_open_file(const char *path,
                                         x3pio_zip_writer **writer,
                                         const char **message)
 {
     *writer = NULL;
-    x3pio_zip_writer *w = create(allocator);
+    x3pio_zip_writer *w = create();
     if (w == NULL)
     {
         return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");
@@ -103,9 +100,9 @@ x3pio_status x3pio_zip_writer_open_file(const x3pio_allocator *allocator,
     const char *last = slash > backslash ? slash : backslash;
     if (last != NULL && last != path)
     {
-        char *folder = x3pio_copy_text(allocator, path, (size_t)(last - path));
+        char *folder = x3pio_copy_text(path, (size_t)(last - path));
         const bool exists = folder != NULL && mz_os_is_dir(folder) == MZ_OK;
-        x3pio_release(allocator, folder);
+        free(folder);
         if (!exists)
         {
             x3pio_zip_writer_free(w);
@@ -123,13 +120,12 @@ x3pio_status x3pio_zip_writer_open_file(const x3pio_allocator *allocator,
     return X3PIO_OK;
 }
 
-x3pio_status x3pio_zip_writer_open_memory(const x3pio_allocator *allocator,
-                                          x3pio_buffer *out,
+x3pio_status x3pio_zip_writer_open_memory(x3pio_buffer *out,
                                           x3pio_zip_writer **writer,
                                           const char **message)
 {
     *writer = NULL;
-    x3pio_zip_writer *w = create(allocator);
+    x3pio_zip_writer *w = create();
     if (w == NULL)
     {
         return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");

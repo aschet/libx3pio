@@ -26,8 +26,6 @@ typedef struct x3pio_member
 /** The members of a container that are files. */
 typedef struct x3pio_member_index
 {
-    /** The allocator of the index. */
-    x3pio_allocator allocator;
     /** The members. */
     x3pio_member *members;
     /** The number of members. */
@@ -45,7 +43,6 @@ typedef struct x3pio_member_index
  * not.
  *
  * @param[out] index The index.
- * @param allocator The allocator.
  * @param[in] names The stored names.
  * @param count The number of names.
  * @param[out] message Receives the reason of a failure.
@@ -54,7 +51,6 @@ typedef struct x3pio_member_index
  * @retval X3PIO_ERR_MEMORY An allocation failed.
  */
 x3pio_status x3pio_member_index_build(x3pio_member_index *index,
-                                      const x3pio_allocator *allocator,
                                       char *const *names, size_t count,
                                       const char **message);
 

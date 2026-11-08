@@ -12,7 +12,7 @@
 
 #include <x3pio/file.h>
 
-#include "allocator.h"
+#include "allocate.h"
 #include "reader.h"
 #include "text.h"
 #include "vendor.h"
@@ -20,31 +20,18 @@
 
 x3pio_status x3pio_reader_create(x3pio_reader **reader)
 {
-    return x3pio_reader_create_with(NULL, reader);
-}
-
-x3pio_status x3pio_reader_create_with(const x3pio_allocator *allocator,
-                                      x3pio_reader **reader)
-{
     if (reader == NULL)
     {
         return X3PIO_ERR_ARGUMENT;
     }
     *reader = NULL;
-    x3pio_allocator used;
-    if (!x3pio_allocator_take(allocator, &used))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    x3pio_reader *handle = x3pio_allocate(&used, sizeof *handle);
+    x3pio_reader *handle = x3pio_allocate(sizeof *handle);
     if (handle == NULL)
     {
         return X3PIO_ERR_MEMORY;
     }
-    *handle = (x3pio_reader){.allocator = used,
-                             .message = "",
-                             .verify = true,
-                             .chunk = X3PIO_DEFAULT_CHUNK};
+    *handle = (x3pio_reader){
+        .message = "", .verify = true, .chunk = X3PIO_DEFAULT_CHUNK};
     *reader = handle;
     return X3PIO_OK;
 }
@@ -93,33 +80,32 @@ static void release_vendors(x3pio_reader *reader)
 {
     for (size_t i = 0; i < reader->vendor_count; ++i)
     {
-        x3pio_release(&reader->allocator, reader->vendors[i].id);
-        x3pio_release(&reader->allocator, reader->vendors[i].member);
+        free(reader->vendors[i].id);
+        free(reader->vendors[i].member);
     }
-    x3pio_release(&reader->allocator, reader->vendors);
+    free(reader->vendors);
     reader->vendors = NULL;
     reader->vendor_count = 0;
 }
 
 void x3pio_reader_reset(x3pio_reader *reader)
 {
-    const x3pio_allocator *a = &reader->allocator;
     x3pio_zip_entry_close(reader->entry);
     reader->entry = NULL;
     release_vendors(reader);
     x3pio_member_index_free(&reader->index);
     x3pio_document_free(reader->document);
     reader->document = NULL;
-    x3pio_release(a, reader->path);
-    x3pio_release(a, reader->point_name);
-    x3pio_release(a, reader->valid_bits);
-    x3pio_release(a, reader->bytes);
-    x3pio_release(a, reader->flag_values);
-    x3pio_release(a, reader->flags);
+    free(reader->path);
+    free(reader->point_name);
+    free(reader->valid_bits);
+    free(reader->bytes);
+    free(reader->flag_values);
+    free(reader->flags);
     for (size_t k = 0; k < 3; ++k)
     {
-        x3pio_release(a, reader->raw[k]);
-        x3pio_release(a, reader->values[k]);
+        free(reader->raw[k]);
+        free(reader->values[k]);
         reader->raw[k] = NULL;
         reader->values[k] = NULL;
     }
@@ -143,8 +129,7 @@ void x3pio_reader_free(x3pio_reader *reader)
         return;
     }
     x3pio_reader_reset(reader);
-    const x3pio_allocator allocator = reader->allocator;
-    x3pio_release(&allocator, reader);
+    free(reader);
 }
 
 const x3pio_document *x3pio_reader_document(const x3pio_reader *reader)
@@ -163,15 +148,14 @@ static x3pio_status open_source(x3pio_reader *reader)
     char **names = NULL;
     size_t name_count = 0;
     x3pio_status status =
-        x3pio_zip_names(&reader->source, &reader->allocator, &names,
-                        &name_count, &reader->message);
+        x3pio_zip_names(&reader->source, &names, &name_count, &reader->message);
     if (status != X3PIO_OK)
     {
         return status;
     }
-    status = x3pio_member_index_build(&reader->index, &reader->allocator, names,
-                                      name_count, &reader->message);
-    x3pio_zip_names_free(&reader->allocator, names, name_count);
+    status = x3pio_member_index_build(&reader->index, names, name_count,
+                                      &reader->message);
+    x3pio_zip_names_free(names, name_count);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&reader->message, status, "Out of memory");
@@ -255,7 +239,7 @@ x3pio_status x3pio_open_file(x3pio_reader *reader, const char *path)
     {
         return ready;
     }
-    reader->path = x3pio_strdup(&reader->allocator, path);
+    reader->path = x3pio_strdup(path);
     if (reader->path == NULL)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_MEMORY, "Out of memory");

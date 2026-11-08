@@ -58,7 +58,7 @@ static void replace_all(archive *a, const char *from, const char *to)
 static x3pio_status try_read(archive *a, bool verify, double *z)
 {
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_status status = X3PIO_OK;
     x3pio_reader *reader = open_archive(a, &keep, verify, &status);
     if (status == X3PIO_OK)
@@ -75,7 +75,7 @@ static x3pio_status try_read(archive *a, bool verify, double *z)
 static x3pio_status try_open(archive *a, bool verify)
 {
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_status status = X3PIO_OK;
     x3pio_reader *reader = open_archive(a, &keep, verify, &status);
     x3pio_reader_free(reader);
@@ -113,7 +113,7 @@ static void test_defaults(void)
     archive_strip_element(&a, "main.xml", "Offset");
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     const x3pio_transformation place =
         x3pio_document_transformation(x3pio_reader_document(r));
@@ -233,7 +233,7 @@ static void test_unknown_and_order(void)
     start = strstr(text, "<Record3>");
     end = strstr(text, "</Record3>") + strlen("</Record3>");
     x3pio_buffer record3;
-    x3pio_buffer_init(&record3, x3pio_default_allocator());
+    x3pio_buffer_init(&record3);
     x3pio_buffer_append(&record3, start, (size_t)(end - start));
     x3pio_buffer_append_char(&record3, '\0');
     CHECK(archive_cut(&a, "main.xml", "<Record3>", "</Record3>"));
@@ -255,7 +255,7 @@ static void test_byte_order_mark(void)
     archive a = {0};
     base_binary(&a);
     x3pio_buffer with_mark;
-    x3pio_buffer_init(&with_mark, x3pio_default_allocator());
+    x3pio_buffer_init(&with_mark);
     x3pio_buffer_append_text(&with_mark, "\xEF\xBB\xBF");
     member *main = archive_find(&a, "main.xml");
     x3pio_buffer_append(&with_mark, main->data.data, main->data.size);
@@ -263,7 +263,7 @@ static void test_byte_order_mark(void)
     x3pio_buffer_free(&with_mark);
     fixed(&a); /* the checksum is over the bytes with the mark */
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     CHECK_STRING(x3pio_document_creator(x3pio_reader_document(r)),
                  "Jane Doe, Metrology <Lab>");
@@ -297,7 +297,7 @@ static void test_metadata(void)
     replace_first(&a, "<Type>NonContacting</Type>", "<Type>Type</Type>");
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     const x3pio_document *d = x3pio_reader_document(r);
     CHECK(x3pio_document_has_metadata(d));
@@ -345,7 +345,7 @@ static void rewrite_datums(archive *a, const char *const *texts, size_t count)
 {
     const char *xml = archive_text(a, "main.xml");
     x3pio_buffer out;
-    x3pio_buffer_init(&out, x3pio_default_allocator());
+    x3pio_buffer_init(&out);
     const char *at = xml;
     for (size_t i = 0; i < count; ++i)
     {
@@ -387,7 +387,7 @@ static void test_numbers_in_text(void)
     const char *holes[] = {"inf", "nan", ""};
     rewrite_datums(&a, holes, 3);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     double metres[12];
     unsigned char flags[12];
@@ -464,7 +464,7 @@ static void test_checksum_file(void)
     base_binary(&edited);
     archive_put_text(&edited, "main.xml", archive_text(&edited, "main.xml"));
     x3pio_buffer more;
-    x3pio_buffer_init(&more, x3pio_default_allocator());
+    x3pio_buffer_init(&more);
     x3pio_buffer_append_text(&more, archive_text(&edited, "main.xml"));
     x3pio_buffer_append_char(&more, '\n');
     archive_put(&edited, "main.xml", more.data, more.size);
@@ -507,7 +507,7 @@ static void test_point_checksum(void)
     CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_read(&a, true, NULL));
     /* ... and so does reading it in rows, at the last row. */
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     double z[4];
     x3pio_fields into;
@@ -587,7 +587,7 @@ static void test_infinite_value(void)
     replace_first(&a, old_digest, new_digest);
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     double z[12];
     unsigned char flags[12];
@@ -755,7 +755,7 @@ static void test_vendor_tolerance(void)
         "</Record4>\n<VendorSpecificID>http://v.org/a.bin</VendorSpecificID>");
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     CHECK(x3pio_reader_vendor_file_count(r) == 1);
     CHECK(x3pio_reader_vendor_file_member(r, 0) == NULL);
@@ -830,7 +830,7 @@ static x3pio_revision revision_of(const char *text)
     replace_first(&a, "ISO25178-72:2017/DAM1", text);
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     const x3pio_revision revision =
         x3pio_document_revision(x3pio_reader_document(r));
@@ -869,7 +869,7 @@ static void test_revision_text(void)
     archive_strip_element(&a, "main.xml", "Revision");
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     CHECK(x3pio_document_revision(x3pio_reader_document(r))
           == X3PIO_REVISION_2017);
@@ -891,7 +891,7 @@ static void test_rotation(void)
     replace_first(&a, "</Axes>", text);
     fixed(&a);
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(&a, &keep, true);
     const x3pio_transformation placed =
         x3pio_document_transformation(x3pio_reader_document(r));
@@ -935,7 +935,7 @@ static void test_rotation(void)
 static x3pio_feature feature_of(archive *a)
 {
     x3pio_buffer keep;
-    x3pio_buffer_init(&keep, x3pio_default_allocator());
+    x3pio_buffer_init(&keep);
     x3pio_reader *r = open_for(a, &keep, true);
     const x3pio_feature feature =
         x3pio_document_feature(x3pio_reader_document(r));
@@ -971,7 +971,7 @@ static void test_feature_type(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     const double x[3] = {1, 2, 3};
     const double y[3] = {4, 5, 6};
@@ -1174,7 +1174,7 @@ static void t_one_too_few(archive *a)
     }
     const char *end = strstr(at, "</Datum>") + strlen("</Datum>");
     x3pio_buffer out;
-    x3pio_buffer_init(&out, x3pio_default_allocator());
+    x3pio_buffer_init(&out);
     x3pio_buffer_append(&out, text, (size_t)(at - text));
     x3pio_buffer_append_text(&out, end);
     archive_put(a, "main.xml", out.data, out.size);
@@ -1264,7 +1264,7 @@ static void test_doctype(void)
 static void test_damaged_zip(void)
 {
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     file_spec spec = default_spec();
     create_base_file(&spec, &bytes);
     unsigned long long state = 0x9E3779B97F4A7C15ULL;
@@ -1280,7 +1280,7 @@ static void test_damaged_zip(void)
     for (int round = 0; round < 400; ++round)
     {
         x3pio_buffer damaged;
-        x3pio_buffer_init(&damaged, x3pio_default_allocator());
+        x3pio_buffer_init(&damaged);
         x3pio_buffer_append(&damaged, bytes.data, bytes.size);
         for (int flips = 0; flips < 3; ++flips)
         {
@@ -1305,7 +1305,7 @@ static void test_damaged_zip(void)
     archive a = {0};
     archive_put_text(&a, "readme.txt", "hello");
     x3pio_buffer other;
-    x3pio_buffer_init(&other, x3pio_default_allocator());
+    x3pio_buffer_init(&other);
     CHECK(archive_zip(&a, &other));
     x3pio_reader *reader = NULL;
     CHECK_OK(x3pio_reader_create(&reader));

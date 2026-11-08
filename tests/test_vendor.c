@@ -6,7 +6,6 @@
 
 /* The names of the members of a container, and the files of vendors. */
 
-#include "allocator.h"
 #include "check.h"
 #include "members.h"
 #include "vendor.h"
@@ -14,8 +13,7 @@
 static void path_is(const char *link, const char *expected)
 {
     char *path = NULL;
-    const x3pio_status status =
-        x3pio_member_path(x3pio_default_allocator(), link, strlen(link), &path);
+    const x3pio_status status = x3pio_member_path(link, strlen(link), &path);
     if (expected == NULL)
     {
         CHECK(status == X3PIO_ERR_FORMAT && path == NULL);
@@ -25,14 +23,13 @@ static void path_is(const char *link, const char *expected)
         CHECK_OK(status);
         CHECK_STRING(path, expected);
     }
-    x3pio_release(x3pio_default_allocator(), path);
+    free(path);
 }
 
 static void member_is(const char *uri, const char *expected)
 {
     char *member = NULL;
-    const x3pio_status status = x3pio_vendor_member(x3pio_default_allocator(),
-                                                    uri, strlen(uri), &member);
+    const x3pio_status status = x3pio_vendor_member(uri, strlen(uri), &member);
     if (expected == NULL)
     {
         CHECK(status == X3PIO_ERR_ARGUMENT && member == NULL);
@@ -42,7 +39,7 @@ static void member_is(const char *uri, const char *expected)
         CHECK_OK(status);
         CHECK_STRING(member, expected);
     }
-    x3pio_release(x3pio_default_allocator(), member);
+    free(member);
 }
 
 static void test_links(void)
@@ -136,8 +133,7 @@ static x3pio_status build_index(x3pio_member_index *index,
         snprintf(room[i], sizeof room[i], "%s", names[i]);
         list[i] = room[i];
     }
-    return x3pio_member_index_build(index, x3pio_default_allocator(), list,
-                                    count, message);
+    return x3pio_member_index_build(index, list, count, message);
 }
 
 static void test_index(void)

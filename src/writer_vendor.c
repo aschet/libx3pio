@@ -9,7 +9,7 @@
  * @brief The files of vendors in a container being written.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "vendor.h"
 #include "writer.h"
@@ -44,9 +44,8 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
                                        const x3pio_compression *compression,
                                        bool amd1)
 {
-    const x3pio_allocator *a = &writer->allocator;
     char *key = NULL;
-    x3pio_status status = x3pio_member_path(a, name, strlen(name), &key);
+    x3pio_status status = x3pio_member_path(name, strlen(name), &key);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&writer->message, status, "Out of memory");
@@ -59,7 +58,7 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
     }
     if (x3pio_is_reserved_name(key))
     {
-        x3pio_release(a, key);
+        free(key);
         return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                           "The name is one that the format uses");
     }
@@ -69,10 +68,10 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
         const x3pio_vendor_entry *entry = &writer->vendor_files[i];
         char *other = NULL;
         const x3pio_status other_status =
-            x3pio_member_path(a, entry->name, strlen(entry->name), &other);
+            x3pio_member_path(entry->name, strlen(entry->name), &other);
         if (other_status == X3PIO_ERR_MEMORY)
         {
-            x3pio_release(a, key);
+            free(key);
             return x3pio_fail(&writer->message, other_status, "Out of memory");
         }
         if (other_status != X3PIO_OK)
@@ -81,10 +80,10 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
         }
         const bool same = strcmp(other, key) == 0;
         const bool folder = lies_below(other, key) || lies_below(key, other);
-        x3pio_release(a, other);
+        free(other);
         if (folder)
         {
-            x3pio_release(a, key);
+            free(key);
             return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                               "The name would be both a file and a folder of "
                               "the container");
@@ -97,36 +96,36 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
                 share = true;
                 continue;
             }
-            x3pio_release(a, key);
+            free(key);
             return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                               "The container has a file of that name already");
         }
     }
-    x3pio_release(a, key);
+    free(key);
 
     /* Nothing was refused: commit. */
     const bool known = has_id(writer, id);
-    char *id_copy = known ? NULL : x3pio_strdup(a, id);
-    char *name_copy = share ? NULL : x3pio_strdup(a, name);
-    unsigned char *content_copy = share ? NULL : x3pio_allocate(a, size);
-    char **ids = x3pio_allocate_strings(a, writer->vendor_id_count + 1);
+    char *id_copy = known ? NULL : x3pio_strdup(id);
+    char *name_copy = share ? NULL : x3pio_strdup(name);
+    unsigned char *content_copy = share ? NULL : x3pio_allocate(size);
+    char **ids = x3pio_allocate_strings(writer->vendor_id_count + 1);
     x3pio_vendor_entry *files =
         share ? NULL
-              : x3pio_allocate_array(a, writer->vendor_file_count + 1,
+              : x3pio_allocate_array(writer->vendor_file_count + 1,
                                      sizeof *files);
     if ((!known && id_copy == NULL) || (!share && name_copy == NULL)
         || (!share && content_copy == NULL) || ids == NULL
         || (!share && files == NULL))
     {
-        x3pio_release(a, id_copy);
-        x3pio_release(a, name_copy);
-        x3pio_release(a, content_copy);
-        x3pio_release_strings(a, ids);
-        x3pio_release(a, files);
+        free(id_copy);
+        free(name_copy);
+        free(content_copy);
+        x3pio_release_strings(ids);
+        free(files);
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
     }
     x3pio_copy_strings(ids, writer->vendor_ids, writer->vendor_id_count);
-    x3pio_release_strings(a, writer->vendor_ids);
+    x3pio_release_strings(writer->vendor_ids);
     writer->vendor_ids = ids;
     if (!known)
     {
@@ -145,7 +144,7 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
         memcpy(files, writer->vendor_files,
                writer->vendor_file_count * sizeof *files);
     }
-    x3pio_release(a, writer->vendor_files);
+    free(writer->vendor_files);
     writer->vendor_files = files;
     writer->vendor_files[writer->vendor_file_count++] = (x3pio_vendor_entry){
         name_copy, content_copy, size,
@@ -156,17 +155,16 @@ static x3pio_status add_vendor_checked(x3pio_writer *writer, const char *id,
 /* Adds an identifier without a file. */
 static x3pio_status append_id(x3pio_writer *writer, const char *id)
 {
-    const x3pio_allocator *a = &writer->allocator;
-    char *copy = x3pio_strdup(a, id);
-    char **ids = x3pio_allocate_strings(a, writer->vendor_id_count + 1);
+    char *copy = x3pio_strdup(id);
+    char **ids = x3pio_allocate_strings(writer->vendor_id_count + 1);
     if (copy == NULL || ids == NULL)
     {
-        x3pio_release(a, copy);
-        x3pio_release_strings(a, ids);
+        free(copy);
+        x3pio_release_strings(ids);
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
     }
     x3pio_copy_strings(ids, writer->vendor_ids, writer->vendor_id_count);
-    x3pio_release_strings(a, writer->vendor_ids);
+    x3pio_release_strings(writer->vendor_ids);
     writer->vendor_ids = ids;
     writer->vendor_ids[writer->vendor_id_count++] = copy;
     return X3PIO_OK;
@@ -198,9 +196,8 @@ static x3pio_status check_addition(x3pio_writer *writer, const void *content,
 /* Tells whether a file of the container has the name, which is normalized. */
 static bool has_file(x3pio_writer *writer, const char *name, bool *found)
 {
-    const x3pio_allocator *a = &writer->allocator;
     char *key = NULL;
-    if (x3pio_member_path(a, name, strlen(name), &key) != X3PIO_OK)
+    if (x3pio_member_path(name, strlen(name), &key) != X3PIO_OK)
     {
         return false;
     }
@@ -208,15 +205,15 @@ static bool has_file(x3pio_writer *writer, const char *name, bool *found)
     for (size_t i = 0; i < writer->vendor_file_count && !*found; ++i)
     {
         char *other = NULL;
-        if (x3pio_member_path(a, writer->vendor_files[i].name,
+        if (x3pio_member_path(writer->vendor_files[i].name,
                               strlen(writer->vendor_files[i].name), &other)
             == X3PIO_OK)
         {
             *found = strcmp(other, key) == 0;
-            x3pio_release(a, other);
+            free(other);
         }
     }
-    x3pio_release(a, key);
+    free(key);
     return true;
 }
 
@@ -233,8 +230,7 @@ static x3pio_status add_with_id(x3pio_writer *writer, const char *id,
                           "name or a port");
     }
     char *name = NULL;
-    x3pio_status status =
-        x3pio_vendor_member(&writer->allocator, id, strlen(id), &name);
+    x3pio_status status = x3pio_vendor_member(id, strlen(id), &name);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&writer->message, status, "Out of memory");
@@ -248,13 +244,13 @@ static x3pio_status add_with_id(x3pio_writer *writer, const char *id,
     bool named = false;
     if (has_id(writer, id) && has_file(writer, name, &named) && named)
     {
-        x3pio_release(&writer->allocator, name);
+        free(name);
         return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                           "The vendor id is registered already");
     }
     status =
         add_vendor_checked(writer, id, name, content, size, compression, true);
-    x3pio_release(&writer->allocator, name);
+    free(name);
     return status;
 }
 
@@ -288,14 +284,14 @@ static x3pio_status add_under_vendor(x3pio_writer *writer, const char *vendor,
     const char *given = vendor;
     size_t given_size = strlen(vendor);
     x3pio_trim(&given, &given_size);
-    char *fixed = x3pio_copy_text(&writer->allocator, given, given_size);
+    char *fixed = x3pio_copy_text(given, given_size);
     if (fixed == NULL)
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
     }
     const x3pio_status added = add_vendor_checked(writer, fixed, path, content,
                                                   size, compression, false);
-    x3pio_release(&writer->allocator, fixed);
+    free(fixed);
     return added;
 }
 
@@ -320,7 +316,7 @@ x3pio_status x3pio_add_vendor_file(x3pio_writer *writer, const char *vendor,
     }
     /* In Amd 1 the identifier of the file is the vendor and the path. */
     char *name = NULL;
-    status = x3pio_member_path(&writer->allocator, path, strlen(path), &name);
+    status = x3pio_member_path(path, strlen(path), &name);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&writer->message, status, "Out of memory");
@@ -335,18 +331,17 @@ x3pio_status x3pio_add_vendor_file(x3pio_writer *writer, const char *vendor,
     size_t base_size = strlen(vendor);
     x3pio_vendor_base(&base, &base_size);
     const size_t name_size = strlen(name);
-    char *id =
-        x3pio_allocate(&writer->allocator, base_size + 1 + name_size + 1);
+    char *id = x3pio_allocate(base_size + 1 + name_size + 1);
     if (id == NULL)
     {
-        x3pio_release(&writer->allocator, name);
+        free(name);
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
     }
     (void)snprintf(id, base_size + 1 + name_size + 1, "%.*s/%s", (int)base_size,
                    base, name);
-    x3pio_release(&writer->allocator, name);
+    free(name);
     status = add_with_id(writer, id, content, size, compression);
-    x3pio_release(&writer->allocator, id);
+    free(id);
     return status;
 }
 
@@ -389,15 +384,15 @@ x3pio_status x3pio_add_vendor_file_by_id(x3pio_writer *writer, const char *id,
                           "The id does not lie below the vendor of the file; "
                           "ISO 25178-72:2017 has one vendor");
     }
-    char *path = x3pio_copy_text(&writer->allocator, text + base_size + 1,
-                                 text_size - base_size - 1);
+    char *path =
+        x3pio_copy_text(text + base_size + 1, text_size - base_size - 1);
     if (path == NULL)
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
     }
     const x3pio_status added = add_under_vendor(
         writer, writer->vendor_ids[0], path, content, size, compression);
-    x3pio_release(&writer->allocator, path);
+    free(path);
     return added;
 }
 

@@ -11,7 +11,7 @@
  */
 
 #include "document.h"
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "timestamp.h"
 #include <limits.h>
@@ -22,16 +22,15 @@ static x3pio_axis default_axis(x3pio_axis_type type)
     return (x3pio_axis){type, X3PIO_TYPE_DOUBLE, 1.0};
 }
 
-x3pio_document *x3pio_document_allocate(const x3pio_allocator *allocator)
+x3pio_document *x3pio_document_allocate(void)
 {
-    x3pio_document *document = x3pio_allocate(allocator, sizeof *document);
+    x3pio_document *document = x3pio_allocate(sizeof *document);
     if (document == NULL)
     {
         return NULL;
     }
     *document =
-        (x3pio_document){.allocator = *allocator,
-                         .revision = X3PIO_REVISION_AMD1,
+        (x3pio_document){.revision = X3PIO_REVISION_AMD1,
                          .feature = X3PIO_SURFACE,
                          .transformation = x3pio_transformation_identity(),
                          .dims = {0, 1, 1, false}};
@@ -43,50 +42,38 @@ x3pio_document *x3pio_document_allocate(const x3pio_allocator *allocator)
 
 x3pio_status x3pio_document_create(x3pio_document **document)
 {
-    return x3pio_document_create_with(NULL, document);
-}
-
-x3pio_status x3pio_document_create_with(const x3pio_allocator *allocator,
-                                        x3pio_document **document)
-{
     if (document == NULL)
     {
         return X3PIO_ERR_ARGUMENT;
     }
-    *document = NULL;
-    x3pio_allocator used;
-    if (!x3pio_allocator_take(allocator, &used))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    *document = x3pio_document_allocate(&used);
+    *document = x3pio_document_allocate();
     return *document != NULL ? X3PIO_OK : X3PIO_ERR_MEMORY;
 }
 
-void x3pio_document_release_text(x3pio_document *document, char **field)
+void x3pio_document_release_text(char **field)
 {
-    x3pio_release(&document->allocator, *field);
+    free(*field);
     *field = NULL;
 }
 
 void x3pio_document_clear_data(x3pio_document *document)
 {
-    x3pio_document_release_text(document, &document->point_path);
-    x3pio_document_release_text(document, &document->point_md5);
-    x3pio_document_release_text(document, &document->valid_path);
-    x3pio_document_release_text(document, &document->valid_md5);
-    x3pio_document_release_text(document, &document->checksum_file);
-    x3pio_release(&document->allocator, document->text_values);
-    x3pio_release(&document->allocator, document->text_valid);
+    x3pio_document_release_text(&document->point_path);
+    x3pio_document_release_text(&document->point_md5);
+    x3pio_document_release_text(&document->valid_path);
+    x3pio_document_release_text(&document->valid_md5);
+    x3pio_document_release_text(&document->checksum_file);
+    free(document->text_values);
+    free(document->text_valid);
     document->text_values = NULL;
     document->text_valid = NULL;
     document->text_value_count = 0;
     document->binary = false;
     for (size_t i = 0; i < document->vendor_count; ++i)
     {
-        x3pio_release(&document->allocator, document->vendor_ids[i]);
+        free(document->vendor_ids[i]);
     }
-    x3pio_release_strings(&document->allocator, document->vendor_ids);
+    x3pio_release_strings(document->vendor_ids);
     document->vendor_ids = NULL;
     document->vendor_count = 0;
 }
@@ -95,13 +82,13 @@ void x3pio_document_clear_data(x3pio_document *document)
 static void release_content(x3pio_document *document)
 {
     x3pio_document_clear_data(document);
-    x3pio_document_release_text(document, &document->creator);
-    x3pio_document_release_text(document, &document->manufacturer);
-    x3pio_document_release_text(document, &document->model);
-    x3pio_document_release_text(document, &document->serial);
-    x3pio_document_release_text(document, &document->version);
-    x3pio_document_release_text(document, &document->probing_identification);
-    x3pio_document_release_text(document, &document->comment);
+    x3pio_document_release_text(&document->creator);
+    x3pio_document_release_text(&document->manufacturer);
+    x3pio_document_release_text(&document->model);
+    x3pio_document_release_text(&document->serial);
+    x3pio_document_release_text(&document->version);
+    x3pio_document_release_text(&document->probing_identification);
+    x3pio_document_release_text(&document->comment);
 }
 
 void x3pio_document_free(x3pio_document *document)
@@ -111,23 +98,21 @@ void x3pio_document_free(x3pio_document *document)
         return;
     }
     release_content(document);
-    const x3pio_allocator allocator = document->allocator;
-    x3pio_release(&allocator, document);
+    free(document);
 }
 
-bool x3pio_document_assign(x3pio_document *document, char **field,
-                           const char *text, size_t size)
+bool x3pio_document_assign(char **field, const char *text, size_t size)
 {
     char *copy = NULL;
     if (text != NULL)
     {
-        copy = x3pio_copy_text(&document->allocator, text, size);
+        copy = x3pio_copy_text(text, size);
         if (copy == NULL)
         {
             return false;
         }
     }
-    x3pio_release(&document->allocator, *field);
+    free(*field);
     *field = copy;
     return true;
 }
@@ -135,32 +120,29 @@ bool x3pio_document_assign(x3pio_document *document, char **field,
 bool x3pio_document_add_vendor(x3pio_document *document, const char *id,
                                size_t size)
 {
-    char *copy = x3pio_copy_text(&document->allocator, id, size);
+    char *copy = x3pio_copy_text(id, size);
     if (copy == NULL)
     {
         return false;
     }
-    char **grown = x3pio_allocate_strings(&document->allocator,
-                                          document->vendor_count + 1);
+    char **grown = x3pio_allocate_strings(document->vendor_count + 1);
     if (grown == NULL)
     {
-        x3pio_release(&document->allocator, copy);
+        free(copy);
         return false;
     }
     x3pio_copy_strings(grown, document->vendor_ids, document->vendor_count);
-    x3pio_release_strings(&document->allocator, document->vendor_ids);
+    x3pio_release_strings(document->vendor_ids);
     grown[document->vendor_count] = copy;
     document->vendor_ids = grown;
     ++document->vendor_count;
     return true;
 }
 
-/* Copies a text member of one document to another, with the allocator of the
- * destination. */
-static bool copy_member(x3pio_document *dst, char **field, const char *text)
+/* Copies a text member of one document to another. */
+static bool copy_member(char **field, const char *text)
 {
-    return x3pio_document_assign(dst, field, text,
-                                 text != NULL ? strlen(text) : 0);
+    return x3pio_document_assign(field, text, text != NULL ? strlen(text) : 0);
 }
 
 x3pio_status x3pio_document_copy(x3pio_document *dst, const x3pio_document *src)
@@ -175,7 +157,7 @@ x3pio_status x3pio_document_copy(x3pio_document *dst, const x3pio_document *src)
     }
     /* The copy is built in a document of its own first, so that a failure
      * leaves the destination as it was. */
-    x3pio_document *copy = x3pio_document_allocate(&dst->allocator);
+    x3pio_document *copy = x3pio_document_allocate();
     if (copy == NULL)
     {
         return X3PIO_ERR_MEMORY;
@@ -191,29 +173,29 @@ x3pio_status x3pio_document_copy(x3pio_document *dst, const x3pio_document *src)
     copy->has_calibration = src->has_calibration;
     copy->calibration = src->calibration;
     copy->probing = src->probing;
-    bool ok = copy_member(copy, &copy->creator, src->creator)
-              && copy_member(copy, &copy->manufacturer, src->manufacturer)
-              && copy_member(copy, &copy->model, src->model)
-              && copy_member(copy, &copy->serial, src->serial)
-              && copy_member(copy, &copy->version, src->version)
-              && copy_member(copy, &copy->probing_identification,
+    bool ok = copy_member(&copy->creator, src->creator)
+              && copy_member(&copy->manufacturer, src->manufacturer)
+              && copy_member(&copy->model, src->model)
+              && copy_member(&copy->serial, src->serial)
+              && copy_member(&copy->version, src->version)
+              && copy_member(&copy->probing_identification,
                              src->probing_identification)
-              && copy_member(copy, &copy->comment, src->comment);
+              && copy_member(&copy->comment, src->comment);
     for (size_t i = 0; ok && i < src->vendor_count; ++i)
     {
         ok = x3pio_document_add_vendor(copy, src->vendor_ids[i],
                                        strlen(src->vendor_ids[i]));
     }
     copy->binary = src->binary;
-    ok = ok && copy_member(copy, &copy->point_path, src->point_path)
-         && copy_member(copy, &copy->point_md5, src->point_md5)
-         && copy_member(copy, &copy->valid_path, src->valid_path)
-         && copy_member(copy, &copy->valid_md5, src->valid_md5)
-         && copy_member(copy, &copy->checksum_file, src->checksum_file);
+    ok = ok && copy_member(&copy->point_path, src->point_path)
+         && copy_member(&copy->point_md5, src->point_md5)
+         && copy_member(&copy->valid_path, src->valid_path)
+         && copy_member(&copy->valid_md5, src->valid_md5)
+         && copy_member(&copy->checksum_file, src->checksum_file);
     if (ok && src->text_values != NULL)
     {
-        copy->text_values = x3pio_allocate_array(
-            &copy->allocator, src->text_value_count, sizeof(double));
+        copy->text_values =
+            x3pio_allocate_array(src->text_value_count, sizeof(double));
         ok = copy->text_values != NULL;
         if (ok)
         {
@@ -225,7 +207,7 @@ x3pio_status x3pio_document_copy(x3pio_document *dst, const x3pio_document *src)
     if (ok && src->text_valid != NULL)
     {
         const size_t count = x3pio_document_point_count(src);
-        copy->text_valid = x3pio_allocate(&copy->allocator, count);
+        copy->text_valid = x3pio_allocate(count);
         ok = copy->text_valid != NULL;
         if (ok)
         {
@@ -238,11 +220,10 @@ x3pio_status x3pio_document_copy(x3pio_document *dst, const x3pio_document *src)
         return X3PIO_ERR_MEMORY;
     }
     /* The content of the copy replaces the content of the destination, which
-     * keeps its structure and its allocator. The copy was created with that
-     * allocator, so its memory can be released with it. */
+     * keeps its structure. */
     x3pio_document old = *dst;
     *dst = *copy;
-    x3pio_release(&dst->allocator, copy);
+    free(copy);
     release_content(&old);
     return X3PIO_OK;
 }

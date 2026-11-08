@@ -95,7 +95,7 @@ static void test_cloud(x3pio_type type, double increment, double tolerance)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     /* In two parts. */
     x3pio_const_fields from = const_fields_of(gx, gy, gz);
@@ -152,7 +152,7 @@ static void test_float_buffers(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     const x3pio_const_fields from = const_fields_of(vx, vy, vz);
     CHECK_OK(x3pio_write_points(writer, &from, 2));
@@ -213,7 +213,7 @@ static void test_grid(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     const x3pio_const_fields from = const_fields_of(gx, gy, gz);
     CHECK_OK(
@@ -277,7 +277,7 @@ static void test_arguments(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     CHECK_STATUS(
         X3PIO_ERR_ARGUMENT,
@@ -334,7 +334,7 @@ static void test_translated(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     x3pio_const_fields from = const_fields_of(NULL, NULL, z);
     CHECK_OK(x3pio_write_points_in(writer, X3PIO_COORDINATES_VIEW_OFFSET, &from,
@@ -408,7 +408,7 @@ static void test_layers_in_separate_buffers(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     for (size_t l = 0; l < LAYERS; ++l)
     {

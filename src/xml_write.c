@@ -13,7 +13,7 @@
  * What it writes is valid against the schema of the revision of the document.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "timestamp.h"
 #include "vendor.h"
@@ -181,11 +181,10 @@ static void leaf_number(out *o, const char *name, double value)
 
 /* xsd:token: white space is collapsed and trimmed. The result is in a buffer of
  * the caller, which it releases. */
-static char *token(out *o, const x3pio_allocator *allocator, const char *text,
-                   size_t *size)
+static char *token(out *o, const char *text, size_t *size)
 {
     const size_t length = text != NULL ? strlen(text) : 0;
-    char *result = x3pio_allocate(allocator, length + 1);
+    char *result = x3pio_allocate(length + 1);
     if (result == NULL)
     {
         out_fail(o, X3PIO_ERR_MEMORY, "Out of memory");
@@ -213,16 +212,16 @@ static char *token(out *o, const x3pio_allocator *allocator, const char *text,
     return result;
 }
 
-static void token_leaf(out *o, const x3pio_allocator *allocator,
-                       const char *name, const char *text, bool skip_empty)
+static void token_leaf(out *o, const char *name, const char *text,
+                       bool skip_empty)
 {
     size_t size = 0;
-    char *value = token(o, allocator, text, &size);
+    char *value = token(o, text, &size);
     if (value != NULL && (size > 0 || !skip_empty))
     {
         leaf(o, name, value, size);
     }
-    x3pio_release(allocator, value);
+    free(value);
 }
 
 static void timestamp_leaf(out *o, const char *name, const x3pio_timestamp *t)
@@ -286,16 +285,15 @@ static void write_metadata(out *o, const x3pio_document *d)
                  "system");
         return;
     }
-    const x3pio_allocator *a = &d->allocator;
     const bool amd1 = d->revision == X3PIO_REVISION_AMD1;
     open_element(o, "Record2");
     timestamp_leaf(o, "Date", &d->date);
-    token_leaf(o, a, "Creator", d->creator, true);
+    token_leaf(o, "Creator", d->creator, true);
     open_element(o, "Instrument");
-    token_leaf(o, a, "Manufacturer", d->manufacturer, false);
-    token_leaf(o, a, "Model", d->model, false);
-    token_leaf(o, a, "Serial", d->serial, false);
-    token_leaf(o, a, "Version", d->version, false);
+    token_leaf(o, "Manufacturer", d->manufacturer, false);
+    token_leaf(o, "Model", d->model, false);
+    token_leaf(o, "Serial", d->serial, false);
+    token_leaf(o, "Version", d->version, false);
     close_element(o, "Instrument");
     /* The schema of the first revision requires a calibration date; the
      * creation date stands in for an instrument that was not calibrated. */
@@ -309,7 +307,7 @@ static void write_metadata(out *o, const x3pio_document *d)
     }
     open_element(o, "ProbingSystem");
     leaf_text(o, "Type", probing_text(d->probing));
-    token_leaf(o, a, "Identification", d->probing_identification, false);
+    token_leaf(o, "Identification", d->probing_identification, false);
     close_element(o, "ProbingSystem");
     if (d->comment != NULL && d->comment[0] != '\0')
     {
@@ -376,7 +374,7 @@ x3pio_status x3pio_xml_build(const x3pio_document *d, x3pio_xml_emit emit,
     o.message = message;
     o.depth = -1;
     o.point = x3pio_decimal_point_now();
-    x3pio_buffer_init(&o.buffer, &d->allocator);
+    x3pio_buffer_init(&o.buffer);
 
     put_text(&o, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     o.depth = 0;

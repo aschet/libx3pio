@@ -98,7 +98,6 @@ typedef struct classified
 
 typedef struct state
 {
-    const x3pio_allocator *allocator;
     const char **message;
     x3pio_status status;
     XML_Parser parser;

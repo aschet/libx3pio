@@ -42,8 +42,6 @@ typedef enum x3pio_target
 /** State of a writer. */
 struct x3pio_writer
 {
-    /** The allocator of the writer. */
-    x3pio_allocator allocator;
     /** The text of the last failure. */
     const char *message;
     /** How the points are stored. */
@@ -113,19 +111,6 @@ struct x3pio_writer
  * @param writer The writer, with a document.
  */
 x3pio_status x3pio_writer_prepare(x3pio_writer *writer);
-
-/**
- * Creates a writer that takes its memory from an allocator, which the tests
- * use to fail an allocation on demand. x3pio_writer_create() uses malloc().
- *
- * @param[in] allocator The allocator, or null for the default. It is copied.
- * @param[out] writer Receives the writer.
- * @retval X3PIO_ERR_ARGUMENT `writer` is null, or the allocator lacks a
- * callback.
- * @retval X3PIO_ERR_MEMORY An allocation failed.
- */
-x3pio_status x3pio_writer_create_with(const x3pio_allocator *allocator,
-                                      x3pio_writer **writer);
 
 /**
  * Starts a file in memory like x3pio_create_memory(), but the container goes

@@ -9,7 +9,6 @@
  * @brief Opening the binary files of the points and of their validity.
  */
 
-#include "allocator.h"
 #include "reader.h"
 #include "text.h"
 #include "vendor.h"
@@ -20,8 +19,7 @@ static x3pio_status find_link(x3pio_reader *reader, const char *link,
                               const char **stored)
 {
     char *path = NULL;
-    const x3pio_status status =
-        x3pio_member_path(&reader->allocator, link, strlen(link), &path);
+    const x3pio_status status = x3pio_member_path(link, strlen(link), &path);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&reader->message, status, "Out of memory");
@@ -32,7 +30,7 @@ static x3pio_status find_link(x3pio_reader *reader, const char *link,
                           "A link does not point to a member of the container");
     }
     *stored = x3pio_member_index_find(&reader->index, path);
-    x3pio_release(&reader->allocator, path);
+    free(path);
     if (*stored == NULL)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_FORMAT,
@@ -58,8 +56,8 @@ x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
                           "The dimensions of the points are too large");
     }
     x3pio_zip_entry *entry = NULL;
-    status = x3pio_zip_entry_open(&reader->source, &reader->allocator, point,
-                                  &entry, &reader->message);
+    status =
+        x3pio_zip_entry_open(&reader->source, point, &entry, &reader->message);
     if (status != X3PIO_OK)
     {
         return status;
@@ -72,7 +70,7 @@ x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
                           "The point data file has not the size that the "
                           "dimensions and axes need");
     }
-    reader->point_name = x3pio_strdup(&reader->allocator, point);
+    reader->point_name = x3pio_strdup(point);
     if (reader->point_name == NULL)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_MEMORY, "Out of memory");
@@ -88,10 +86,10 @@ x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
         return status;
     }
     x3pio_buffer bits;
-    x3pio_buffer_init(&bits, &reader->allocator);
+    x3pio_buffer_init(&bits);
     status =
-        x3pio_zip_read_member(&reader->source, &reader->allocator, valid,
-                              X3PIO_MAX_SMALL_MEMBER, &bits, &reader->message);
+        x3pio_zip_read_member(&reader->source, valid, X3PIO_MAX_SMALL_MEMBER,
+                              &bits, &reader->message);
     if (status != X3PIO_OK)
     {
         x3pio_buffer_free(&bits);

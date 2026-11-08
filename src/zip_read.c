@@ -9,7 +9,7 @@
  * @brief Reading of a zip file with minizip-ng.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "memory_stream.h"
 #include "minizip.h"
 #include "text.h"
@@ -77,18 +77,16 @@ static x3pio_status handle_open(handle *h, const x3pio_zip_source *source,
     return X3PIO_OK;
 }
 
-void x3pio_zip_names_free(const x3pio_allocator *allocator, char **names,
-                          size_t count)
+void x3pio_zip_names_free(char **names, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
     {
-        x3pio_release(allocator, names[i]);
+        free(names[i]);
     }
-    x3pio_release_strings(allocator, names);
+    x3pio_release_strings(names);
 }
 
-x3pio_status x3pio_zip_names(const x3pio_zip_source *source,
-                             const x3pio_allocator *allocator, char ***names,
+x3pio_status x3pio_zip_names(const x3pio_zip_source *source, char ***names,
                              size_t *count, const char **message)
 {
     *names = NULL;
@@ -100,7 +98,7 @@ x3pio_status x3pio_zip_names(const x3pio_zip_source *source,
         return status;
     }
     size_t capacity = 16;
-    char **list = x3pio_allocate_strings(allocator, capacity);
+    char **list = x3pio_allocate_strings(capacity);
     if (list == NULL)
     {
         handle_close(&h);
@@ -119,18 +117,18 @@ x3pio_status x3pio_zip_names(const x3pio_zip_source *source,
         }
         if (used == capacity)
         {
-            char **grown = x3pio_allocate_strings(allocator, capacity * 2);
+            char **grown = x3pio_allocate_strings(capacity * 2);
             if (grown == NULL)
             {
                 status = X3PIO_ERR_MEMORY;
                 break;
             }
             x3pio_copy_strings(grown, list, used);
-            x3pio_release_strings(allocator, list);
+            x3pio_release_strings(list);
             list = grown;
             capacity *= 2;
         }
-        list[used] = x3pio_strdup(allocator, info->filename);
+        list[used] = x3pio_strdup(info->filename);
         if (list[used] == NULL)
         {
             status = X3PIO_ERR_MEMORY;
@@ -141,7 +139,7 @@ x3pio_status x3pio_zip_names(const x3pio_zip_source *source,
     handle_close(&h);
     if (status != X3PIO_OK)
     {
-        x3pio_zip_names_free(allocator, list, used);
+        x3pio_zip_names_free(list, used);
         return x3pio_fail(message, status, "Out of memory");
     }
     *names = list;
@@ -151,28 +149,26 @@ x3pio_status x3pio_zip_names(const x3pio_zip_source *source,
 
 struct x3pio_zip_entry
 {
-    x3pio_allocator allocator;
     handle h;
     uint64_t size;
     bool opened;
 };
 
 x3pio_status x3pio_zip_entry_open(const x3pio_zip_source *source,
-                                  const x3pio_allocator *allocator,
                                   const char *stored_name,
                                   x3pio_zip_entry **entry, const char **message)
 {
     *entry = NULL;
-    x3pio_zip_entry *e = x3pio_allocate(allocator, sizeof *e);
+    x3pio_zip_entry *e = x3pio_allocate(sizeof *e);
     if (e == NULL)
     {
         return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");
     }
-    *e = (x3pio_zip_entry){.allocator = *allocator};
+    *e = (x3pio_zip_entry){0};
     x3pio_status status = handle_open(&e->h, source, message);
     if (status != X3PIO_OK)
     {
-        x3pio_release(allocator, e);
+        free(e);
         return status;
     }
     mz_zip_file *info = NULL;
@@ -180,7 +176,7 @@ x3pio_status x3pio_zip_entry_open(const x3pio_zip_source *source,
         || mz_zip_reader_entry_get_info(e->h.reader, &info) != MZ_OK)
     {
         handle_close(&e->h);
-        x3pio_release(allocator, e);
+        free(e);
         return x3pio_fail(message, X3PIO_ERR_IO,
                           "The container has no such member");
     }
@@ -190,7 +186,7 @@ x3pio_status x3pio_zip_entry_open(const x3pio_zip_source *source,
     if (code != MZ_OK)
     {
         handle_close(&e->h);
-        x3pio_release(allocator, e);
+        free(e);
         const bool unsupported = code == MZ_SUPPORT_ERROR;
         return x3pio_fail(
             message, unsupported ? X3PIO_ERR_UNSUPPORTED : X3PIO_ERR_FORMAT,
@@ -227,8 +223,7 @@ x3pio_status x3pio_zip_entry_read(x3pio_zip_entry *entry, void *buffer,
 static void entry_release(x3pio_zip_entry *entry)
 {
     handle_close(&entry->h);
-    const x3pio_allocator allocator = entry->allocator;
-    x3pio_release(&allocator, entry);
+    free(entry);
 }
 
 void x3pio_zip_entry_close(x3pio_zip_entry *entry)
@@ -277,13 +272,12 @@ x3pio_status x3pio_zip_entry_finish(x3pio_zip_entry *entry,
 }
 
 x3pio_status x3pio_zip_read_member(const x3pio_zip_source *source,
-                                   const x3pio_allocator *allocator,
                                    const char *stored_name, size_t limit,
                                    x3pio_buffer *out, const char **message)
 {
     x3pio_zip_entry *entry = NULL;
     x3pio_status status =
-        x3pio_zip_entry_open(source, allocator, stored_name, &entry, message);
+        x3pio_zip_entry_open(source, stored_name, &entry, message);
     if (status != X3PIO_OK)
     {
         return status;

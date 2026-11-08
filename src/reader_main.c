@@ -9,7 +9,6 @@
  * @brief Reading main.xml of a container: its document and its checksum.
  */
 
-#include "allocator.h"
 #include "reader.h"
 #include "text.h"
 #include "vendor.h"
@@ -80,8 +79,7 @@ static x3pio_status verify_main(x3pio_reader *reader, const char *computed)
     char *link = NULL;
     const char *name =
         d->checksum_file != NULL ? d->checksum_file : X3PIO_CHECKSUM_FILE;
-    x3pio_status status =
-        x3pio_member_path(&reader->allocator, name, strlen(name), &link);
+    x3pio_status status = x3pio_member_path(name, strlen(name), &link);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&reader->message, status, "Out of memory");
@@ -91,16 +89,16 @@ static x3pio_status verify_main(x3pio_reader *reader, const char *computed)
         return X3PIO_OK;
     }
     const char *stored = x3pio_member_index_find(&reader->index, link);
-    x3pio_release(&reader->allocator, link);
+    free(link);
     if (stored == NULL)
     {
         return X3PIO_OK;
     }
     x3pio_buffer content;
-    x3pio_buffer_init(&content, &reader->allocator);
-    status = x3pio_zip_read_member(&reader->source, &reader->allocator, stored,
-                                   X3PIO_MAX_SMALL_MEMBER, &content,
-                                   &reader->message);
+    x3pio_buffer_init(&content);
+    status =
+        x3pio_zip_read_member(&reader->source, stored, X3PIO_MAX_SMALL_MEMBER,
+                              &content, &reader->message);
     if (status != X3PIO_OK)
     {
         x3pio_buffer_free(&content);
@@ -123,16 +121,15 @@ x3pio_status x3pio_reader_load_document(x3pio_reader *reader)
 {
     x3pio_status status = X3PIO_OK;
     main_source main_data = {0};
-    status = x3pio_zip_entry_open(&reader->source, &reader->allocator,
-                                  reader->index.main_stored, &main_data.entry,
-                                  &reader->message);
+    status = x3pio_zip_entry_open(&reader->source, reader->index.main_stored,
+                                  &main_data.entry, &reader->message);
     if (status != X3PIO_OK)
     {
         return status;
     }
     x3pio_md5_init(&main_data.hash);
-    status = x3pio_xml_parse(&reader->allocator, pull_main, &main_data,
-                             &reader->document, &reader->message);
+    status = x3pio_xml_parse(pull_main, &main_data, &reader->document,
+                             &reader->message);
     x3pio_zip_entry_close(main_data.entry);
     if (status != X3PIO_OK)
     {

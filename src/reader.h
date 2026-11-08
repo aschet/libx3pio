@@ -33,8 +33,6 @@ typedef struct x3pio_vendor_file
 /** State of a reader. */
 struct x3pio_reader
 {
-    /** The allocator of the reader. */
-    x3pio_allocator allocator;
     /** The text of the last failure. */
     const char *message;
     /** Whether checksums are checked. */
@@ -95,19 +93,6 @@ void x3pio_reader_reset(x3pio_reader *reader);
  * @param reader The reader, with a document.
  */
 x3pio_status x3pio_reader_prepare(x3pio_reader *reader);
-
-/**
- * Creates a reader that takes its memory from an allocator, which the tests
- * use to fail an allocation on demand. x3pio_reader_create() uses malloc().
- *
- * @param[in] allocator The allocator, or null for the default. It is copied.
- * @param[out] reader Receives the reader.
- * @retval X3PIO_ERR_ARGUMENT `reader` is null, or the allocator lacks a
- * callback.
- * @retval X3PIO_ERR_MEMORY An allocation failed.
- */
-x3pio_status x3pio_reader_create_with(const x3pio_allocator *allocator,
-                                      x3pio_reader **reader);
 
 /**
  * Reads main.xml of the opened container into the document of the reader and

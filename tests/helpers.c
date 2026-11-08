@@ -93,7 +93,7 @@ static member *archive_add(archive *a, const char *name)
     member *m = &a->items[a->count++];
     memset(m, 0, sizeof *m);
     snprintf(m->name, sizeof m->name, "%s", name);
-    x3pio_buffer_init(&m->data, x3pio_default_allocator());
+    x3pio_buffer_init(&m->data);
     m->method = MZ_COMPRESS_METHOD_DEFLATE;
     return m;
 }
@@ -188,7 +188,7 @@ bool archive_replace(archive *a, const char *name, const char *from,
     const char *text = archive_text(a, name);
     const size_t from_size = strlen(from);
     x3pio_buffer out;
-    x3pio_buffer_init(&out, x3pio_default_allocator());
+    x3pio_buffer_init(&out);
     bool found = false;
     const char *at = text;
     for (;;)
@@ -219,7 +219,7 @@ bool archive_replace_first(archive *a, const char *name, const char *from,
         return false;
     }
     x3pio_buffer out;
-    x3pio_buffer_init(&out, x3pio_default_allocator());
+    x3pio_buffer_init(&out);
     x3pio_buffer_append(&out, text, (size_t)(hit - text));
     x3pio_buffer_append_text(&out, to);
     x3pio_buffer_append_text(&out, hit + strlen(from));
@@ -244,7 +244,7 @@ bool archive_cut(archive *a, const char *name, const char *begin,
     }
     to += strlen(end);
     x3pio_buffer out;
-    x3pio_buffer_init(&out, x3pio_default_allocator());
+    x3pio_buffer_init(&out);
     x3pio_buffer_append(&out, text, (size_t)(from - text));
     x3pio_buffer_append_text(&out, to);
     archive_put(a, name, out.data, out.size);
@@ -517,7 +517,7 @@ void create_base_file(const file_spec *spec, x3pio_buffer *out)
 void create_base_archive(const file_spec *spec, archive *a)
 {
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     create_base_file(spec, &bytes);
     CHECK(archive_unzip(a, bytes.data, bytes.size));
     x3pio_buffer_free(&bytes);

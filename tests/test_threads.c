@@ -91,7 +91,7 @@ static void *write_and_read(void *argument)
         const x3pio_storage storage =
             round % 2 == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT;
         x3pio_buffer out;
-        x3pio_buffer_init(&out, x3pio_default_allocator());
+        x3pio_buffer_init(&out);
         if (!build(j->n, storage, &out))
         {
             j->ok = false;
@@ -176,7 +176,7 @@ static void test_different_files(void)
     char paths[THREADS][64];
     for (int n = 0; n < THREADS; ++n)
     {
-        x3pio_buffer_init(&expected[n], x3pio_default_allocator());
+        x3pio_buffer_init(&expected[n]);
         CHECK(build(n, X3PIO_STORAGE_BINARY, &expected[n]));
         snprintf(paths[n], sizeof paths[n], "test_threads_%d.x3p", n);
         jobs[n] = (job){&expected[n], paths[n], n, false};
@@ -248,7 +248,7 @@ static void *read_shared(void *argument)
 static void test_same_file(void)
 {
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK(build(1, X3PIO_STORAGE_BINARY, &bytes));
     const char *path = "test_threads_shared.x3p";
     FILE *file = fopen(path, "wb");
@@ -298,7 +298,7 @@ static void *clock_and_text(void *argument)
 static void test_locale(void)
 {
     x3pio_buffer in_c;
-    x3pio_buffer_init(&in_c, x3pio_default_allocator());
+    x3pio_buffer_init(&in_c);
     CHECK(build(2, X3PIO_STORAGE_TEXT, &in_c));
 
     const char *old = setlocale(LC_ALL, NULL);
@@ -314,7 +314,7 @@ static void test_locale(void)
     if (set)
     {
         x3pio_buffer in_comma;
-        x3pio_buffer_init(&in_comma, x3pio_default_allocator());
+        x3pio_buffer_init(&in_comma);
         CHECK(build(2, X3PIO_STORAGE_TEXT, &in_comma));
         CHECK(same(&in_c, &in_comma));
         x3pio_reader *reader = NULL;

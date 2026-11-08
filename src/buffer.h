@@ -12,14 +12,11 @@
 #ifndef X3PIO_SRC_BUFFER_H
 #define X3PIO_SRC_BUFFER_H
 
-#include "allocator.h"
 #include "common.h"
 
 /** A buffer of bytes that grows as it is appended to. */
 typedef struct x3pio_buffer
 {
-    /** The allocator, which outlives the buffer. */
-    const x3pio_allocator *allocator;
     /** The bytes, or null while it is empty. */
     unsigned char *data;
     /** The number of bytes in use. */
@@ -34,9 +31,8 @@ typedef struct x3pio_buffer
  * Starts an empty buffer.
  *
  * @param[out] buffer The buffer.
- * @param allocator The allocator, which has to outlive the buffer.
  */
-void x3pio_buffer_init(x3pio_buffer *buffer, const x3pio_allocator *allocator);
+void x3pio_buffer_init(x3pio_buffer *buffer);
 
 /**
  * Releases the memory of a buffer and empties it.

@@ -89,7 +89,7 @@ static void check_scenario(const scenario *s, x3pio_revision revision,
              storage == X3PIO_STORAGE_BINARY ? "binary" : "text");
     const int before = failures;
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     write_scenario(s, revision, storage, &bytes);
 
     /* The container, taken apart without the library. */
@@ -305,7 +305,7 @@ static void test_rewrite(void)
             const x3pio_storage storage =
                 t == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT;
             x3pio_buffer first;
-            x3pio_buffer_init(&first, x3pio_default_allocator());
+            x3pio_buffer_init(&first);
             write_scenario(s, X3PIO_REVISION_AMD1, storage, &first);
             x3pio_reader *reader = NULL;
             CHECK_OK(x3pio_reader_create(&reader));
@@ -335,7 +335,7 @@ static void test_rewrite(void)
             CHECK_OK(x3pio_writer_create(&writer));
             CHECK_OK(x3pio_writer_set_storage(writer, storage));
             x3pio_buffer second;
-            x3pio_buffer_init(&second, x3pio_default_allocator());
+            x3pio_buffer_init(&second);
             CHECK_OK(create_in_buffer(writer, doc, &second));
             x3pio_const_fields from;
             x3pio_const_fields_init(&from);
@@ -410,7 +410,7 @@ static void test_image_layouts(void)
     double *ey = malloc(count * sizeof *ey);
     scenario_points_view(s, ex, ey, ez);
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     x3pio_reader *reader =
         open_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
 
@@ -562,7 +562,7 @@ static void test_structures(void)
     const scenario *s = find_scenario("point cloud double");
     const size_t count = s->columns;
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     x3pio_reader *reader =
         open_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
     double *ex = malloc(count * sizeof *ex);
@@ -602,7 +602,7 @@ static void test_structures(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer second;
-    x3pio_buffer_init(&second, x3pio_default_allocator());
+    x3pio_buffer_init(&second);
     CHECK_OK(create_in_buffer(writer, doc, &second));
     x3pio_const_fields from;
     x3pio_const_fields_init(&from);
@@ -641,7 +641,7 @@ static void test_structures(void)
         char tail;
     };
     const scenario *ints = find_scenario("point cloud int16");
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     reader =
         open_scenario(ints, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
     struct stored *records = malloc(count * sizeof *records);
@@ -686,7 +686,7 @@ static void test_layers(void)
     const size_t layer_points = columns * rows;
     const size_t count = layer_points * s->layers;
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     x3pio_reader *reader =
         open_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
     double *ex = malloc(count * sizeof *ex);
@@ -752,7 +752,7 @@ static void test_layers(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer second;
-    x3pio_buffer_init(&second, x3pio_default_allocator());
+    x3pio_buffer_init(&second);
     CHECK_OK(create_in_buffer(writer, doc, &second));
     for (size_t l = 0; l < 3; ++l)
     {
@@ -803,7 +803,7 @@ static void test_pieces(void)
     const size_t columns = s->columns;
     const size_t rows = s->rows;
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     x3pio_reader *reader =
         open_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
     double *whole = malloc(count * sizeof *whole);
@@ -844,7 +844,7 @@ static void test_pieces(void)
      * once.
      */
     x3pio_buffer once;
-    x3pio_buffer_init(&once, x3pio_default_allocator());
+    x3pio_buffer_init(&once);
     write_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &once);
     double *x = malloc(count * sizeof *x);
     double *y = malloc(count * sizeof *y);
@@ -859,7 +859,7 @@ static void test_pieces(void)
         CHECK_OK(x3pio_writer_create(&writer));
         CHECK_OK(x3pio_writer_set_chunk(writer, chunks[c]));
         x3pio_buffer out;
-        x3pio_buffer_init(&out, x3pio_default_allocator());
+        x3pio_buffer_init(&out);
         CHECK_OK(create_in_buffer(writer, doc, &out));
         for (size_t row = 0; row < rows; row += 4)
         {
@@ -926,7 +926,7 @@ static void test_heights_and_automatic_increment(void)
             CHECK_OK(x3pio_writer_set_storage(
                 writer, t == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT));
             x3pio_buffer bytes;
-            x3pio_buffer_init(&bytes, x3pio_default_allocator());
+            x3pio_buffer_init(&bytes);
             CHECK_OK(create_in_buffer(writer, doc, &bytes));
             /* The other layers cannot choose. */
             x3pio_const_fields wrong;
@@ -995,7 +995,7 @@ static void test_heights_and_automatic_increment(void)
     x3pio_writer *writer = NULL;
     CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
-    x3pio_buffer_init(&bytes, x3pio_default_allocator());
+    x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
     CHECK_STATUS(
         X3PIO_ERR_ARGUMENT,
@@ -1066,7 +1066,7 @@ static void test_structures_of_every_shape(void)
         const scenario *s = &scenarios[k];
         const size_t count = scenario_points(s);
         x3pio_buffer bytes;
-        x3pio_buffer_init(&bytes, x3pio_default_allocator());
+        x3pio_buffer_init(&bytes);
         x3pio_reader *reader =
             open_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
         const x3pio_document *doc = x3pio_reader_document(reader);
@@ -1114,7 +1114,7 @@ static void test_structures_of_every_shape(void)
         x3pio_writer *writer = NULL;
         CHECK_OK(x3pio_writer_create(&writer));
         x3pio_buffer second;
-        x3pio_buffer_init(&second, x3pio_default_allocator());
+        x3pio_buffer_init(&second);
         CHECK_OK(create_in_buffer(writer, copy, &second));
         x3pio_const_fields from;
         x3pio_const_fields_init(&from);
@@ -1175,7 +1175,7 @@ static void test_point_lists_in_pieces(void)
             const scenario *s = find_scenario(names[n]);
             const size_t count = s->columns;
             x3pio_buffer bytes;
-            x3pio_buffer_init(&bytes, x3pio_default_allocator());
+            x3pio_buffer_init(&bytes);
             write_scenario(s, X3PIO_REVISION_AMD1, storages[k], &bytes);
 
             double *x = malloc(count * sizeof *x);
@@ -1232,7 +1232,7 @@ static void test_point_lists_in_pieces(void)
             CHECK_OK(x3pio_writer_set_chunk(writer, 5));
             CHECK_OK(x3pio_writer_set_storage(writer, storages[k]));
             x3pio_buffer second;
-            x3pio_buffer_init(&second, x3pio_default_allocator());
+            x3pio_buffer_init(&second);
             CHECK_OK(create_in_buffer(writer, doc2, &second));
             for (size_t first = 0; first < count; first += 13)
             {

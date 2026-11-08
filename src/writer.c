@@ -11,7 +11,7 @@
 
 #include <x3pio/file.h>
 
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "vendor.h"
 #include "writer.h"
@@ -19,33 +19,21 @@
 
 x3pio_status x3pio_writer_create(x3pio_writer **writer)
 {
-    return x3pio_writer_create_with(NULL, writer);
-}
-
-x3pio_status x3pio_writer_create_with(const x3pio_allocator *allocator,
-                                      x3pio_writer **writer)
-{
     if (writer == NULL)
     {
         return X3PIO_ERR_ARGUMENT;
     }
     *writer = NULL;
-    x3pio_allocator used;
-    if (!x3pio_allocator_take(allocator, &used))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    x3pio_writer *handle = x3pio_allocate(&used, sizeof *handle);
+    x3pio_writer *handle = x3pio_allocate(sizeof *handle);
     if (handle == NULL)
     {
         return X3PIO_ERR_MEMORY;
     }
-    *handle = (x3pio_writer){.allocator = used,
-                             .message = "",
+    *handle = (x3pio_writer){.message = "",
                              .storage = X3PIO_STORAGE_BINARY,
                              .compression = x3pio_compression_default(),
                              .chunk = X3PIO_DEFAULT_CHUNK};
-    x3pio_buffer_init(&handle->memory, &handle->allocator);
+    x3pio_buffer_init(&handle->memory);
     handle->sink = &handle->memory;
     *writer = handle;
     return X3PIO_OK;
@@ -133,32 +121,31 @@ const char *x3pio_writer_error_message(const x3pio_writer *writer)
 
 static void release_all(x3pio_writer *writer)
 {
-    const x3pio_allocator *a = &writer->allocator;
     x3pio_zip_writer_free(writer->zip);
     writer->zip = NULL;
     x3pio_document_free(writer->document);
     writer->document = NULL;
     x3pio_buffer_free(&writer->memory);
-    x3pio_release(a, writer->bits);
-    x3pio_release(a, writer->text_values);
-    x3pio_release(a, writer->text_valid);
+    free(writer->bits);
+    free(writer->text_values);
+    free(writer->text_valid);
     for (size_t i = 0; i < writer->vendor_id_count; ++i)
     {
-        x3pio_release(a, writer->vendor_ids[i]);
+        free(writer->vendor_ids[i]);
     }
-    x3pio_release_strings(a, writer->vendor_ids);
+    x3pio_release_strings(writer->vendor_ids);
     for (size_t i = 0; i < writer->vendor_file_count; ++i)
     {
-        x3pio_release(a, writer->vendor_files[i].name);
-        x3pio_release(a, writer->vendor_files[i].content);
+        free(writer->vendor_files[i].name);
+        free(writer->vendor_files[i].content);
     }
-    x3pio_release(a, writer->vendor_files);
-    x3pio_release(a, writer->bytes);
-    x3pio_release(a, writer->flag_values);
-    x3pio_release(a, writer->flags);
+    free(writer->vendor_files);
+    free(writer->bytes);
+    free(writer->flag_values);
+    free(writer->flags);
     for (size_t k = 0; k < 3; ++k)
     {
-        x3pio_release(a, writer->values[k]);
+        free(writer->values[k]);
     }
     writer->bits = NULL;
     writer->text_values = NULL;
@@ -183,8 +170,7 @@ void x3pio_writer_free(x3pio_writer *writer)
         return;
     }
     release_all(writer);
-    const x3pio_allocator allocator = writer->allocator;
-    x3pio_release(&allocator, writer);
+    free(writer);
 }
 
 /* ---- creation --------------------------------------------------------------
@@ -199,7 +185,7 @@ static x3pio_status prepare(x3pio_writer *writer,
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT, reason);
     }
-    writer->document = x3pio_document_allocate(&writer->allocator);
+    writer->document = x3pio_document_allocate();
     if (writer->document == NULL)
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
@@ -231,8 +217,8 @@ static x3pio_status begin(x3pio_writer *writer, const x3pio_document *document,
     x3pio_status status = prepare(writer, document);
     if (status == X3PIO_OK && target != X3PIO_TARGET_FILE)
     {
-        status = x3pio_zip_writer_open_memory(&writer->allocator, writer->sink,
-                                              &writer->zip, &writer->message);
+        status = x3pio_zip_writer_open_memory(writer->sink, &writer->zip,
+                                              &writer->message);
     }
     if (status != X3PIO_OK)
     {
@@ -316,8 +302,7 @@ x3pio_status x3pio_create_file(x3pio_writer *writer, const char *path,
     {
         return status;
     }
-    status = x3pio_zip_writer_open_file(&writer->allocator, path, &writer->zip,
-                                        &writer->message);
+    status = x3pio_zip_writer_open_file(path, &writer->zip, &writer->message);
     if (status != X3PIO_OK)
     {
         const char *message = writer->message;

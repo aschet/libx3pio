@@ -10,7 +10,7 @@
  * collected.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "timestamp.h"
 #include "xml_state.h"
@@ -239,7 +239,7 @@ static bool assign(state *s, char **field, int id, bool raw)
     {
         text = leaf_text(s, id, &size);
     }
-    if (!x3pio_document_assign(s->document, field, text, size))
+    if (!x3pio_document_assign(field, text, size))
     {
         x3pio_xml_fail_memory(s);
         return false;
@@ -322,8 +322,8 @@ static x3pio_status build_datums(state *s)
             axes[axis_count++] = (x3pio_coordinate)k;
         }
     }
-    d->text_values = x3pio_allocate_array(&d->allocator, total, sizeof(double));
-    d->text_valid = x3pio_allocate(&d->allocator, count);
+    d->text_values = x3pio_allocate_array(total, sizeof(double));
+    d->text_valid = x3pio_allocate(count);
     if (d->text_values == NULL || d->text_valid == NULL)
     {
         return x3pio_fail(s->message, X3PIO_ERR_MEMORY, "Out of memory");
@@ -372,7 +372,7 @@ static x3pio_status build_datums(state *s)
     }
     if (all_valid)
     {
-        x3pio_release(&d->allocator, d->text_valid);
+        free(d->text_valid);
         d->text_valid = NULL;
     }
     return X3PIO_OK;
@@ -565,7 +565,7 @@ x3pio_status x3pio_xml_finish(state *s)
         }
     }
     text = leaf_text(s, L_CHECKSUM_FILE, &size);
-    if (!x3pio_document_assign(d, &d->checksum_file,
+    if (!x3pio_document_assign(&d->checksum_file,
                                size > 0 ? text : "md5checksum.hex",
                                size > 0 ? size : strlen("md5checksum.hex")))
     {

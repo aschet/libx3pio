@@ -27,16 +27,14 @@
  * Normalizes a link of main.xml to a member of the container: backslashes
  * separate, and "." segments and empty segments are dropped.
  *
- * @param allocator The allocator of the result.
  * @param link The link.
  * @param size The length of the link.
- * @param[out] path Receives the path, released with the allocator.
+ * @param[out] path Receives the path, released with free().
  * @retval X3PIO_ERR_FORMAT The link is empty, absolute, has a URI scheme or a
  * drive letter, or climbs out of the container with "..".
  * @retval X3PIO_ERR_MEMORY An allocation failed.
  */
-x3pio_status x3pio_member_path(const x3pio_allocator *allocator,
-                               const char *link, size_t size, char **path);
+x3pio_status x3pio_member_path(const char *link, size_t size, char **path);
 
 /**
  * Tells whether a normalized path is a name that the writer always uses itself.
@@ -51,16 +49,14 @@ bool x3pio_is_reserved_name(const char *path);
  * backslash, so "http://www.vendor.com/my/a.xml" gives
  * `www\vendor\com\my\a.xml`.
  *
- * @param allocator The allocator of the result.
  * @param uri The identifier.
  * @param size The length of the identifier.
- * @param[out] member Receives the member, released with the allocator.
+ * @param[out] member Receives the member, released with free().
  * @retval X3PIO_ERR_ARGUMENT The identifier has no host name or no path to a
  * file.
  * @retval X3PIO_ERR_MEMORY An allocation failed.
  */
-x3pio_status x3pio_vendor_member(const x3pio_allocator *allocator,
-                                 const char *uri, size_t size, char **member);
+x3pio_status x3pio_vendor_member(const char *uri, size_t size, char **member);
 
 /**
  * Tells whether the host name of an identifier is a plain domain name, as a

@@ -9,7 +9,7 @@
  * @brief Writing of the points from the buffers of the program.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "matrix.h"
 #include "samples.h"
 #include "text.h"
@@ -19,7 +19,6 @@
 
 x3pio_status x3pio_writer_prepare(x3pio_writer *writer)
 {
-    const x3pio_allocator *a = &writer->allocator;
     const x3pio_document *d = writer->document;
     const size_t n = writer->chunk;
     size_t record = x3pio_document_record_size(d);
@@ -27,14 +26,14 @@ x3pio_status x3pio_writer_prepare(x3pio_writer *writer)
     {
         record = 1;
     }
-    writer->bytes = x3pio_allocate_array(a, n, record);
-    writer->flag_values = x3pio_allocate_array(a, n, sizeof(double));
-    writer->flags = x3pio_allocate(a, n);
+    writer->bytes = x3pio_allocate_array(n, record);
+    writer->flag_values = x3pio_allocate_array(n, sizeof(double));
+    writer->flags = x3pio_allocate(n);
     bool ok = writer->bytes != NULL && writer->flag_values != NULL
               && writer->flags != NULL;
     for (size_t k = 0; k < 3; ++k)
     {
-        writer->values[k] = x3pio_allocate_array(a, n, sizeof(double));
+        writer->values[k] = x3pio_allocate_array(n, sizeof(double));
         ok = ok && writer->values[k] != NULL;
     }
     if (writer->storage == X3PIO_STORAGE_BINARY)
@@ -52,7 +51,7 @@ x3pio_status x3pio_writer_prepare(x3pio_writer *writer)
         if (integer)
         {
             const size_t bytes = (writer->count + 7) / 8;
-            writer->bits = x3pio_allocate(a, bytes);
+            writer->bits = x3pio_allocate(bytes);
             ok = ok && writer->bits != NULL;
             if (writer->bits != NULL)
             {
@@ -65,8 +64,8 @@ x3pio_status x3pio_writer_prepare(x3pio_writer *writer)
         /* The text of all points is kept until the file ends. */
         const size_t absolute = x3pio_document_absolute_count(d);
         writer->text_values =
-            x3pio_allocate_array(a, writer->count * absolute, sizeof(double));
-        writer->text_valid = x3pio_allocate(a, writer->count);
+            x3pio_allocate_array(writer->count * absolute, sizeof(double));
+        writer->text_valid = x3pio_allocate(writer->count);
         ok = ok && writer->text_values != NULL && writer->text_valid != NULL;
         if (writer->text_valid != NULL)
         {

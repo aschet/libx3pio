@@ -10,7 +10,7 @@
  */
 
 #include "vendor.h"
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 
 /* A URI scheme or the drive letter of a Windows path: a letter, then letters,
@@ -37,14 +37,13 @@ static bool starts_with_scheme(const char *text, size_t size)
     return false;
 }
 
-x3pio_status x3pio_member_path(const x3pio_allocator *allocator,
-                               const char *link, size_t size, char **path)
+x3pio_status x3pio_member_path(const char *link, size_t size, char **path)
 {
     *path = NULL;
     x3pio_trim(&link, &size);
     bool escapes = size == 0 || link[0] == '\\' || link[0] == '/'
                    || starts_with_scheme(link, size);
-    char *out = x3pio_allocate(allocator, size + 1);
+    char *out = x3pio_allocate(size + 1);
     if (out == NULL)
     {
         return X3PIO_ERR_MEMORY;
@@ -81,7 +80,7 @@ x3pio_status x3pio_member_path(const x3pio_allocator *allocator,
     out[used] = '\0';
     if (escapes || used == 0)
     {
-        x3pio_release(allocator, out);
+        free(out);
         return X3PIO_ERR_FORMAT;
     }
     *path = out;
@@ -142,8 +141,7 @@ bool x3pio_vendor_host_is_plain(const char *uri, size_t size)
     return true;
 }
 
-x3pio_status x3pio_vendor_member(const x3pio_allocator *allocator,
-                                 const char *uri, size_t size, char **member)
+x3pio_status x3pio_vendor_member(const char *uri, size_t size, char **member)
 {
     *member = NULL;
     const char *rest = NULL;
@@ -167,7 +165,7 @@ x3pio_status x3pio_vendor_member(const x3pio_allocator *allocator,
     }
     const char *path = rest + host_size + 1;
     const size_t path_size = rest_size - host_size - 1;
-    char *out = x3pio_allocate(allocator, size + 1);
+    char *out = x3pio_allocate(size + 1);
     if (out == NULL)
     {
         return X3PIO_ERR_MEMORY;
@@ -217,7 +215,7 @@ x3pio_status x3pio_vendor_member(const x3pio_allocator *allocator,
     }
     if (!ok)
     {
-        x3pio_release(allocator, out);
+        free(out);
         return X3PIO_ERR_ARGUMENT;
     }
     out[used] = '\0';

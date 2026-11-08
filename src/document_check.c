@@ -9,7 +9,6 @@
  * @brief The checks of a document: the values of its fields and the whole.
  */
 
-#include "allocator.h"
 #include "document.h"
 #include <limits.h>
 #include <math.h>

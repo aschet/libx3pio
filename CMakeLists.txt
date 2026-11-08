@@ -44,8 +44,8 @@ x3pio_find_dependencies()
 set(X3PIO_GENERATED_INCLUDE_DIR "${PROJECT_BINARY_DIR}/generated/include")
 
 set(X3PIO_SOURCES
-    src/allocator.c
-    src/allocator.h
+    src/allocate.c
+    src/allocate.h
     src/buffer.c
     src/buffer.h
     src/byte_order.c
@@ -90,8 +90,6 @@ set(X3PIO_SOURCES
     src/writer.h
     src/writer_points.c
     src/xml.h
-    src/expat_memory.c
-    src/expat_memory.h
     src/xml_build.c
     src/xml_read.c
     src/xml_scan.c

@@ -12,7 +12,6 @@
 #ifndef X3PIO_SRC_TEXT_H
 #define X3PIO_SRC_TEXT_H
 
-#include "allocator.h"
 #include "common.h"
 
 /** The size of the longest text of a number the library writes. */
@@ -70,22 +69,19 @@ bool x3pio_equals_nocase(const char *text, size_t size, const char *other);
 /**
  * Creates a copy of a text, terminated by a null character.
  *
- * @param allocator The allocator of the copy. Release the copy with it.
  * @param text The text.
  * @param size The length of the text.
  * @return The copy, or null if there is no memory.
  */
-char *x3pio_copy_text(const x3pio_allocator *allocator, const char *text,
-                      size_t size);
+char *x3pio_copy_text(const char *text, size_t size);
 
 /**
  * Creates a copy of a null-terminated string.
  *
- * @param allocator The allocator of the copy. Release the copy with it.
  * @param text The string.
  * @return The copy, or null if there is no memory.
  */
-char *x3pio_strdup(const x3pio_allocator *allocator, const char *text);
+char *x3pio_strdup(const char *text);
 
 /**
  * The decimal point of the locale.

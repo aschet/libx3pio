@@ -9,7 +9,7 @@
  * @brief The files of vendors in a container: listing them and reading one.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "reader.h"
 #include "text.h"
 #include "vendor.h"
@@ -17,27 +17,26 @@
 
 static bool add_vendor(x3pio_reader *reader, const char *id, const char *member)
 {
-    x3pio_vendor_file *grown = x3pio_allocate_array(
-        &reader->allocator, reader->vendor_count + 1, sizeof *grown);
+    x3pio_vendor_file *grown =
+        x3pio_allocate_array(reader->vendor_count + 1, sizeof *grown);
     if (grown == NULL)
     {
         return false;
     }
-    char *id_copy = x3pio_strdup(&reader->allocator, id);
-    char *member_copy =
-        member != NULL ? x3pio_strdup(&reader->allocator, member) : NULL;
+    char *id_copy = x3pio_strdup(id);
+    char *member_copy = member != NULL ? x3pio_strdup(member) : NULL;
     if (id_copy == NULL || (member != NULL && member_copy == NULL))
     {
-        x3pio_release(&reader->allocator, id_copy);
-        x3pio_release(&reader->allocator, member_copy);
-        x3pio_release(&reader->allocator, grown);
+        free(id_copy);
+        free(member_copy);
+        free(grown);
         return false;
     }
     if (reader->vendor_count > 0)
     {
         memcpy(grown, reader->vendors, reader->vendor_count * sizeof *grown);
     }
-    x3pio_release(&reader->allocator, reader->vendors);
+    free(reader->vendors);
     grown[reader->vendor_count++] = (x3pio_vendor_file){id_copy, member_copy};
     reader->vendors = grown;
     return true;
@@ -49,8 +48,7 @@ static x3pio_status existing_member(x3pio_reader *reader, const char *name,
 {
     *found = NULL;
     char *path = NULL;
-    const x3pio_status status =
-        x3pio_member_path(&reader->allocator, name, strlen(name), &path);
+    const x3pio_status status = x3pio_member_path(name, strlen(name), &path);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&reader->message, status, "Out of memory");
@@ -63,7 +61,7 @@ static x3pio_status existing_member(x3pio_reader *reader, const char *name,
     if (x3pio_is_reserved_name(path)
         || x3pio_member_index_find(&reader->index, path) == NULL)
     {
-        x3pio_release(&reader->allocator, path);
+        free(path);
         return X3PIO_OK;
     }
     *found = path;
@@ -84,9 +82,8 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
             /* An id without a path to a file has no file. */
             char *member = NULL;
             char *name = NULL;
-            x3pio_status status =
-                x3pio_vendor_member(&reader->allocator, d->vendor_ids[i],
-                                    strlen(d->vendor_ids[i]), &name);
+            x3pio_status status = x3pio_vendor_member(
+                d->vendor_ids[i], strlen(d->vendor_ids[i]), &name);
             if (status == X3PIO_ERR_MEMORY)
             {
                 return x3pio_fail(&reader->message, status, "Out of memory");
@@ -94,14 +91,14 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
             if (status == X3PIO_OK)
             {
                 status = existing_member(reader, name, &member);
-                x3pio_release(&reader->allocator, name);
+                free(name);
                 if (status != X3PIO_OK)
                 {
                     return status;
                 }
             }
             const bool added = add_vendor(reader, d->vendor_ids[i], member);
-            x3pio_release(&reader->allocator, member);
+            free(member);
             if (!added)
             {
                 return x3pio_fail(&reader->message, X3PIO_ERR_MEMORY,
@@ -127,8 +124,7 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
     for (size_t i = 0; i < TAKEN && status == X3PIO_OK; ++i)
     {
         if (names[i] != NULL
-            && x3pio_member_path(&reader->allocator, names[i], strlen(names[i]),
-                                 &taken[i])
+            && x3pio_member_path(names[i], strlen(names[i]), &taken[i])
                    == X3PIO_ERR_MEMORY)
         {
             status =
@@ -159,8 +155,7 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
             size_t vendor_size = strlen(vendor);
             x3pio_vendor_base(&vendor, &vendor_size);
             const size_t name_size = strlen(name);
-            char *id = x3pio_allocate(&reader->allocator,
-                                      vendor_size + 1 + name_size + 1);
+            char *id = x3pio_allocate(vendor_size + 1 + name_size + 1);
             if (id == NULL)
             {
                 status = x3pio_fail(&reader->message, X3PIO_ERR_MEMORY,
@@ -175,13 +170,13 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
                     status = x3pio_fail(&reader->message, X3PIO_ERR_MEMORY,
                                         "Out of memory");
                 }
-                x3pio_release(&reader->allocator, id);
+                free(id);
             }
         }
     }
     for (size_t t = 0; t < TAKEN; ++t)
     {
-        x3pio_release(&reader->allocator, taken[t]);
+        free(taken[t]);
     }
     return status;
 }
@@ -224,8 +219,7 @@ x3pio_status x3pio_read_member(x3pio_reader *reader, const char *member,
         return x3pio_fail(&reader->message, X3PIO_ERR_STATE, "No file is open");
     }
     char *path = NULL;
-    x3pio_status status =
-        x3pio_member_path(&reader->allocator, member, strlen(member), &path);
+    x3pio_status status = x3pio_member_path(member, strlen(member), &path);
     if (status == X3PIO_ERR_MEMORY)
     {
         return x3pio_fail(&reader->message, status, "Out of memory");
@@ -237,15 +231,15 @@ x3pio_status x3pio_read_member(x3pio_reader *reader, const char *member,
             "The name does not point to a member of the container");
     }
     const char *stored = x3pio_member_index_find(&reader->index, path);
-    x3pio_release(&reader->allocator, path);
+    free(path);
     if (stored == NULL)
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_IO,
                           "The container has no such member");
     }
     x3pio_zip_entry *entry = NULL;
-    status = x3pio_zip_entry_open(&reader->source, &reader->allocator, stored,
-                                  &entry, &reader->message);
+    status =
+        x3pio_zip_entry_open(&reader->source, stored, &entry, &reader->message);
     if (status != X3PIO_OK)
     {
         return status;

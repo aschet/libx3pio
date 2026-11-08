@@ -10,16 +10,17 @@
  */
 
 #include "buffer.h"
+#include "allocate.h"
 
-void x3pio_buffer_init(x3pio_buffer *buffer, const x3pio_allocator *allocator)
+void x3pio_buffer_init(x3pio_buffer *buffer)
 {
-    *buffer = (x3pio_buffer){.allocator = allocator};
+    *buffer = (x3pio_buffer){0};
 }
 
 void x3pio_buffer_free(x3pio_buffer *buffer)
 {
-    x3pio_release(buffer->allocator, buffer->data);
-    *buffer = (x3pio_buffer){.allocator = buffer->allocator};
+    free(buffer->data);
+    *buffer = (x3pio_buffer){0};
 }
 
 bool x3pio_buffer_reserve(x3pio_buffer *buffer, size_t extra)
@@ -44,7 +45,7 @@ bool x3pio_buffer_reserve(x3pio_buffer *buffer, size_t extra)
         }
         capacity *= 2;
     }
-    unsigned char *grown = x3pio_allocate(buffer->allocator, capacity);
+    unsigned char *grown = x3pio_allocate(capacity);
     if (grown == NULL)
     {
         buffer->failed = true;
@@ -54,7 +55,7 @@ bool x3pio_buffer_reserve(x3pio_buffer *buffer, size_t extra)
     {
         memcpy(grown, buffer->data, buffer->size);
     }
-    x3pio_release(buffer->allocator, buffer->data);
+    free(buffer->data);
     buffer->data = grown;
     buffer->capacity = capacity;
     return true;

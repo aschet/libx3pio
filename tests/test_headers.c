@@ -38,8 +38,7 @@ static void check_header(const char *name)
     char line[1024];
     while (fgets(line, sizeof line, file) != NULL)
     {
-        /* The comments may name the libraries, for example where they say what
-         * an allocator does not reach. */
+        /* The comments may name the libraries. */
         const char *first = line + strspn(line, " \t");
         const bool comment = first[0] == '*' || first[0] == '/';
         for (size_t i = 0;

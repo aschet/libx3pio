@@ -38,7 +38,6 @@ typedef x3pio_status (*x3pio_xml_pull)(void *user, void *buffer,
  * by their local name in any order, ignores what it does not know, and accepts
  * the deviations that real files have.
  *
- * @param allocator The allocator of the document and of the parser.
  * @param pull The supplier of the bytes.
  * @param user The state of the supplier.
  * @param[out] document Receives the document, which the caller releases with
@@ -48,8 +47,7 @@ typedef x3pio_status (*x3pio_xml_pull)(void *user, void *buffer,
  * @retval X3PIO_ERR_MEMORY An allocation failed.
  * @return Otherwise the status of the supplier.
  */
-x3pio_status x3pio_xml_parse(const x3pio_allocator *allocator,
-                             x3pio_xml_pull pull, void *user,
+x3pio_status x3pio_xml_parse(x3pio_xml_pull pull, void *user,
                              x3pio_document **document, const char **message);
 
 /**

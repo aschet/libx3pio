@@ -10,7 +10,7 @@
  * leaves.
  */
 
-#include "allocator.h"
+#include "allocate.h"
 #include "text.h"
 #include "timestamp.h"
 #include "xml_state.h"
@@ -251,7 +251,7 @@ static void take_datum(state *s)
     {
         size_t capacity =
             s->counts_capacity != 0 ? s->counts_capacity * 2 : 1024;
-        unsigned char *grown = x3pio_allocate(s->allocator, capacity);
+        unsigned char *grown = x3pio_allocate(capacity);
         if (grown == NULL)
         {
             x3pio_xml_fail_memory(s);
@@ -261,7 +261,7 @@ static void take_datum(state *s)
         {
             memcpy(grown, s->counts, s->datum_count);
         }
-        x3pio_release(s->allocator, s->counts);
+        free(s->counts);
         s->counts = grown;
         s->counts_capacity = capacity;
     }
@@ -290,8 +290,7 @@ static void take_datum(state *s)
             {
                 const size_t capacity =
                     s->value_capacity != 0 ? s->value_capacity * 2 : 4096;
-                double *grown =
-                    x3pio_allocate_array(s->allocator, capacity, sizeof *grown);
+                double *grown = x3pio_allocate_array(capacity, sizeof *grown);
                 if (grown == NULL)
                 {
                     x3pio_xml_fail_memory(s);
@@ -301,7 +300,7 @@ static void take_datum(state *s)
                 {
                     memcpy(grown, s->values, s->value_count * sizeof *grown);
                 }
-                x3pio_release(s->allocator, s->values);
+                free(s->values);
                 s->values = grown;
                 s->value_capacity = capacity;
             }
@@ -343,8 +342,8 @@ void XMLCALL x3pio_xml_on_end(void *user, const XML_Char *name)
         else if (!s->leaf_seen[id])
         {
             /* The first of an element that appears twice counts. */
-            char *copy = x3pio_copy_text(
-                s->allocator, (const char *)s->text.data, s->text.size);
+            char *copy =
+                x3pio_copy_text((const char *)s->text.data, s->text.size);
             if (copy == NULL)
             {
                 x3pio_xml_fail_memory(s);

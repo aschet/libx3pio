@@ -18,8 +18,6 @@
 /** The state of a document. */
 struct x3pio_document
 {
-    /** The allocator of the document. */
-    x3pio_allocator allocator;
     /** The revision of the standard. */
     x3pio_revision revision;
     /** The class of the data. */
@@ -80,13 +78,11 @@ struct x3pio_document
 };
 
 /**
- * Creates a document with the defaults, as x3pio_document_create() does, with
- * an allocator that has been taken.
+ * Creates a document with the defaults, as x3pio_document_create() does.
  *
- * @param allocator The allocator, which is copied.
  * @return The document, or null if there is no memory.
  */
-x3pio_document *x3pio_document_allocate(const x3pio_allocator *allocator);
+x3pio_document *x3pio_document_allocate(void);
 
 /**
  * Checks a transformation: finite numbers and a rotation matrix.
@@ -106,32 +102,17 @@ bool x3pio_transformation_valid(const x3pio_transformation *transformation,
 bool x3pio_axis_valid(const x3pio_axis *axis, bool may_be_auto);
 
 /** Releases a text of the document and sets the field to null. */
-void x3pio_document_release_text(x3pio_document *document, char **field);
-
-/**
- * Creates a document that takes its memory from an allocator, which the tests
- * use to fail an allocation on demand. x3pio_document_create() uses malloc().
- *
- * @param[in] allocator The allocator, or null for the default. It is copied.
- * @param[out] document Receives the document.
- * @retval X3PIO_ERR_ARGUMENT `document` is null, or the allocator lacks a
- * callback.
- * @retval X3PIO_ERR_MEMORY The allocation failed.
- */
-x3pio_status x3pio_document_create_with(const x3pio_allocator *allocator,
-                                        x3pio_document **document);
+void x3pio_document_release_text(char **field);
 
 /**
  * Sets a text of a document: the old text is released and the new one copied.
  *
- * @param document The document.
  * @param[in,out] field The member that holds the text.
  * @param text The new text, or null to remove it.
  * @param size The length of the text.
  * @return False if there is no memory. The field is unchanged then.
  */
-bool x3pio_document_assign(x3pio_document *document, char **field,
-                           const char *text, size_t size);
+bool x3pio_document_assign(char **field, const char *text, size_t size);
 
 /**
  * Adds a vendor identifier.
