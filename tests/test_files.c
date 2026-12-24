@@ -397,14 +397,14 @@ static void test_vendor_files_amd1(void)
 
     archive a = {0};
     CHECK(archive_unzip(&a, bytes.data, bytes.size));
-    member *first = archive_find(&a, "www\\vendor\\com\\my\\a.xml");
+    member *first = archive_find(&a, "www/vendor/com/my/a.xml");
     CHECK(first != NULL && first->data.size == sizeof vendor_bytes
           && memcmp(first->data.data, vendor_bytes, sizeof vendor_bytes) == 0);
-    member *thumb = archive_find(&a, "other\\org\\thumb.png");
+    member *thumb = archive_find(&a, "other/org/thumb.png");
     CHECK(thumb != NULL && thumb->method == 0);
     CHECK(first != NULL && first->method == 8);
-    CHECK(archive_find(&a, "empty\\net\\nothing") != NULL);
-    CHECK(archive_find(&a, "late\\net\\f.txt") != NULL);
+    CHECK(archive_find(&a, "empty/net/nothing") != NULL);
+    CHECK(archive_find(&a, "late/net/f.txt") != NULL);
     char error[100];
     member *main = archive_find(&a, "main.xml");
     CHECK(main != NULL

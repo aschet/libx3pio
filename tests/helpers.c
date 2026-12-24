@@ -98,35 +98,11 @@ static member *archive_add(archive *a, const char *name)
     return m;
 }
 
-/* The separator of the names in a zip file is the one that the zip library
- * writes, which depends on its version and on the platform: both are the same
- * name here. */
-static char with_slash(char c)
-{
-    if (c == '\\')
-    {
-        return '/';
-    }
-    return c;
-}
-
-static bool same_name(const char *a, const char *b)
-{
-    for (; *a != '\0' && *b != '\0'; ++a, ++b)
-    {
-        if (with_slash(*a) != with_slash(*b))
-        {
-            return false;
-        }
-    }
-    return *a == *b;
-}
-
 member *archive_find(archive *a, const char *name)
 {
     for (size_t i = 0; i < a->count; ++i)
     {
-        if (same_name(a->items[i].name, name))
+        if (strcmp(a->items[i].name, name) == 0)
         {
             return &a->items[i];
         }

@@ -45,9 +45,9 @@ bool x3pio_is_reserved_name(const char *path);
 
 /**
  * The member of the container for the file of a VendorSpecificID in Amd 1: the
- * host name and the path of the URI with every separator replaced by a
- * backslash, so "http://www.vendor.com/my/a.xml" gives
- * `www\vendor\com\my\a.xml`.
+ * host name and the path of the URI with every separator replaced by a slash,
+ * as the zip specification separates names, so
+ * "http://www.vendor.com/my/a.xml" gives `www/vendor/com/my/a.xml`.
  *
  * @param uri The identifier.
  * @param size The length of the identifier.

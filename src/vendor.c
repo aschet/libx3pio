@@ -188,7 +188,7 @@ x3pio_status x3pio_vendor_member(const char *uri, size_t size, char **member)
         }
         if (used > 0)
         {
-            out[used++] = '\\';
+            out[used++] = '/';
         }
         memcpy(out + used, rest + begin, end - begin);
         used += end - begin;
@@ -208,7 +208,7 @@ x3pio_status x3pio_vendor_member(const char *uri, size_t size, char **member)
             ok = false;
             break;
         }
-        out[used++] = '\\';
+        out[used++] = '/';
         memcpy(out + used, path + begin, end - begin);
         used += end - begin;
         begin = end + 1;

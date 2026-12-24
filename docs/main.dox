@@ -312,9 +312,9 @@
  * main.xml. The two revisions differ in what the identifier stands for:
  * - In Amendment 1 every file has an identifier of its own, a URI with a host
  *   name and a path to a file, and the file lies where the URI says: the labels
- *   of the host name and the segments of the path, with backslashes as
- *   separators, so `http://www.vendor.com/mypath/a.xml` is the member
- *   `www\vendor\com\mypath\a.xml`. The scheme is not part of the name, so
+ *   of the host name and the segments of the path, with slashes as separators,
+ *   so `http://www.vendor.com/mypath/a.xml` is the member
+ *   `www/vendor/com/mypath/a.xml`. The scheme is not part of the name, so
  *   `http://a.b/c` and `https://a.b/c` name the same file, which they share if
  *   its content is the same. A file registered by a new identifier has a host
  *   name without a user name and a port. An identifier without a path names no
@@ -325,10 +325,9 @@
  *
  * A name is a file or a folder of the container, not both.
  *
- * The separator that the zip file holds is the one that minizip-ng writes,
- * which depends on its version and on the platform: it can be a slash where
- * the standard has the backslash. The library reads both as the same name, and
- * so does the x3pio package.
+ * The names in the zip file are separated by `/`, as the zip specification
+ * requires. The amendment writes such a name with backslashes; the library
+ * reads both as the same name, and so does the x3pio package.
  *
  * The functions hide this difference, so that a program serves both revisions
  * with the same calls. A file has an identifier of its own, the vendor, a `/`

@@ -103,10 +103,10 @@ static void test_vendor_below(void)
 
 static void test_vendor_members(void)
 {
-    member_is("http://www.vendor.com/my/a.xml", "www\\vendor\\com\\my\\a.xml");
-    member_is("https://example.org/f", "example\\org\\f");
-    member_is("//host.net/dir/file.bin", "host\\net\\dir\\file.bin");
-    member_is("  http://a.b/c  ", "a\\b\\c");
+    member_is("http://www.vendor.com/my/a.xml", "www/vendor/com/my/a.xml");
+    member_is("https://example.org/f", "example/org/f");
+    member_is("//host.net/dir/file.bin", "host/net/dir/file.bin");
+    member_is("  http://a.b/c  ", "a/b/c");
     member_is("http://host", NULL);
     member_is("http://host/", NULL);
     member_is("http:///path", NULL);

@@ -307,7 +307,7 @@ X3PIO_API x3pio_status x3pio_write_global_z_matrix(x3pio_writer *writer,
  * - In Amd 1 the identifier of the file, its `VendorSpecificID`, is `vendor`, a
  *   `/` and `path`, and the file lies in the container where the identifier
  *   says: the labels of the host name and the segments of the path, with
- *   backslashes as separators. The vendor is a URI with a host name, such as
+ *   slashes as separators. The vendor is a URI with a host name, such as
  *   `http://www.vendor.com`, and `path` is below it, such as `mypath/a.xml`.
  * - In ISO 25178-72:2017 the vendor is the one identifier of the extension as a
  *   whole, and `path` is the name of the file in the container. The first file
