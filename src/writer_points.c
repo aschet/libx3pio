@@ -11,6 +11,7 @@
 
 #include "allocate.h"
 #include "matrix.h"
+#include "points_convert.h"
 #include "samples.h"
 #include "text.h"
 #include "vendor.h"
@@ -45,8 +46,8 @@ x3pio_status x3pio_writer_prepare(x3pio_writer *writer)
         {
             integer = integer
                       || (d->axes[k].type == X3PIO_AXIS_ABSOLUTE
-                          && (d->axes[k].storage == X3PIO_TYPE_INT16
-                              || d->axes[k].storage == X3PIO_TYPE_INT32));
+                          && (d->axes[k].data_type == X3PIO_TYPE_INT16
+                              || d->axes[k].data_type == X3PIO_TYPE_INT32));
         }
         if (integer)
         {
@@ -80,7 +81,8 @@ typedef enum mode
 {
     MODE_DATA,
     MODE_POINTS,
-    MODE_TRANSLATED,
+    /* Metres in the global system: of points, x, y and z, or of a z matrix, z
+     * alone, under a transformation without a rotation. */
     MODE_GLOBAL
 } mode;
 
@@ -111,33 +113,20 @@ static x3pio_status check_fields(x3pio_writer *writer,
         {
             const x3pio_axis *axis = &d->axes[i];
             const bool stored = axis->type == X3PIO_AXIS_ABSOLUTE;
-            if (m == MODE_GLOBAL)
-            {
-                /* The transformation acts on a whole point, so the coordinates
-                 * of an axis that the file does not store are needed too. */
-                if (!b->is_bound[i])
-                {
-                    return x3pio_fail(
-                        &writer->message, X3PIO_ERR_ARGUMENT,
-                        "The rotation of the transformation couples "
-                        "the axes, so x, y and z have to be "
-                        "bound");
-                }
-            }
-            else if (stored && !b->is_bound[i])
+            if (stored && !b->is_bound[i])
             {
                 return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                                   "The axis is stored in the file, so its "
                                   "values have to be bound");
             }
-            if (m != MODE_GLOBAL && !stored && b->is_bound[i])
+            if (!stored && b->is_bound[i])
             {
                 return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                                   "An axis that the file does not store cannot "
                                   "be bound");
             }
             if (b->is_bound[i]
-                && !(m == MODE_DATA ? fields[i]->layout.type == axis->storage
+                && !(m == MODE_DATA ? fields[i]->layout.type == axis->data_type
                                     : metres_type(fields[i]->layout.type)))
             {
                 return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
@@ -151,7 +140,7 @@ static x3pio_status check_fields(x3pio_writer *writer,
             {
                 return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                                   "The increment is not set; "
-                                  "x3pio_write_z selects it");
+                                  "x3pio_write_z_matrix selects it");
             }
         }
         else if (b->is_bound[i]
@@ -248,32 +237,28 @@ static x3pio_status write_chunk(x3pio_writer *writer, const bound *b, mode m,
             }
         }
     }
-    if (m == MODE_TRANSLATED)
-    {
-        for (size_t k = 0; k < 3; ++k)
-        {
-            for (size_t i = 0; b->is_bound[k] && i < n; ++i)
-            {
-                writer->values[k][i] -= d->transformation.offset[k];
-            }
-        }
-    }
     if (m == MODE_GLOBAL)
     {
-        for (size_t i = 0; i < n; ++i)
+        /* The buffers of the program stay as they are: the block of the writer
+         * is taken to the view system. */
+        const x3pio_transformation *t = &d->transformation;
+        if (b->is_bound[0])
         {
-            if (writer->flags[i] == 0)
+            for (size_t i = 0; i < n; ++i)
             {
-                continue;
+                double p[3] = {writer->values[0][i], writer->values[1][i],
+                               writer->values[2][i]};
+                x3pio_transformation_to_view(t, p, p);
+                writer->values[0][i] = p[0];
+                writer->values[1][i] = p[1];
+                writer->values[2][i] = p[2];
             }
-            const double global[3] = {writer->values[0][i],
-                                      writer->values[1][i],
-                                      writer->values[2][i]};
-            double view[3];
-            x3pio_transformation_to_view(&d->transformation, global, view);
-            for (size_t k = 0; k < 3; ++k)
+        }
+        else
+        {
+            for (size_t i = 0; i < n; ++i)
             {
-                writer->values[k][i] = view[k];
+                writer->values[2][i] -= t->offset[2];
             }
         }
     }
@@ -303,8 +288,8 @@ static x3pio_status write_chunk(x3pio_writer *writer, const bound *b, mode m,
         /* A file of floats marks the point by NaN in z. A file of integers
          * keeps the value that the program gave: the mask marks the point
          * there. */
-        if (m != MODE_DATA || d->axes[2].storage == X3PIO_TYPE_FLOAT
-            || d->axes[2].storage == X3PIO_TYPE_DOUBLE)
+        if (m != MODE_DATA || d->axes[2].data_type == X3PIO_TYPE_FLOAT
+            || d->axes[2].data_type == X3PIO_TYPE_DOUBLE)
         {
             writer->values[2][i] = NAN;
         }
@@ -319,7 +304,7 @@ static x3pio_status write_chunk(x3pio_writer *writer, const bound *b, mode m,
                 continue;
             }
             const x3pio_status status = x3pio_encode_samples(
-                d->axes[k].storage, writer->values[k], n,
+                d->axes[k].data_type, writer->values[k], n,
                 writer->bytes
                     + x3pio_document_record_offset(d, (x3pio_coordinate)k),
                 record);
@@ -361,7 +346,7 @@ static x3pio_status write_chunk(x3pio_writer *writer, const bound *b, mode m,
         {
             writer->text_values[(writer->written + i) * absolute + column] =
                 writer->flags[i] != 0
-                    ? rounded(d->axes[k].storage, writer->values[k][i])
+                    ? rounded(d->axes[k].data_type, writer->values[k][i])
                     : NAN;
         }
         ++column;
@@ -437,27 +422,24 @@ x3pio_status x3pio_write_points(x3pio_writer *writer,
     return write_rows(writer, from, points, MODE_POINTS);
 }
 
-x3pio_status x3pio_write_points_in(x3pio_writer *writer,
-                                   x3pio_coordinate_system system,
-                                   const x3pio_const_fields *from,
-                                   size_t points)
+x3pio_status x3pio_write_global_points(x3pio_writer *writer,
+                                       const x3pio_const_fields *from,
+                                       size_t points)
 {
-    switch (system)
+    if (writer != NULL && writer->created
+        && x3pio_document_absolute_count(writer->document) != 3)
     {
-    case X3PIO_COORDINATES_VIEW:
-        return write_rows(writer, from, points, MODE_POINTS);
-    case X3PIO_COORDINATES_VIEW_OFFSET:
-        return write_rows(writer, from, points, MODE_TRANSLATED);
-    case X3PIO_COORDINATES_GLOBAL:
-        return write_rows(writer, from, points, MODE_GLOBAL);
+        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
+                          "Points of the global system need a file that stores "
+                          "x, y and z");
     }
-    return writer != NULL ? x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
-                                       "The coordinate system is not defined")
-                          : X3PIO_ERR_ARGUMENT;
+    return write_rows(writer, from, points, MODE_GLOBAL);
 }
 
-x3pio_status x3pio_write_z(x3pio_writer *writer, const x3pio_layout *layout,
-                           const void *src)
+/* Writes z of all points, given in the system of the mode. */
+static x3pio_status write_matrix(x3pio_writer *writer,
+                                 const x3pio_layout *layout, const void *src,
+                                 mode m)
 {
     if (writer == NULL || layout == NULL || src == NULL)
     {
@@ -471,12 +453,18 @@ x3pio_status x3pio_write_z(x3pio_writer *writer, const x3pio_layout *layout,
                           "writing, or points were written already");
     }
     x3pio_document *d = writer->document;
-    if (d->axes[0].type == X3PIO_AXIS_ABSOLUTE
-        || d->axes[1].type == X3PIO_AXIS_ABSOLUTE)
+    if (!x3pio_document_has_z_matrix(d))
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
                           "The file stores x and y, so x3pio_write_points "
                           "writes it");
+    }
+    if (m == MODE_GLOBAL
+        && x3pio_transformation_has_rotation(&d->transformation))
+    {
+        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
+                          "The transformation has a rotation, so z of the "
+                          "global system is no matrix");
     }
     if (!metres_type(layout->type))
     {
@@ -488,8 +476,9 @@ x3pio_status x3pio_write_z(x3pio_writer *writer, const x3pio_layout *layout,
     if (d->axes[2].increment == X3PIO_AUTO_INCREMENT)
     {
         double increment = 1.0;
-        const x3pio_status status = x3pio_suggest_increment(
-            d->axes[2].storage, layout, src, rows, columns, &increment);
+        const x3pio_status status = x3pio_suggest_increment_below(
+            d->axes[2].data_type, layout, src, rows, columns,
+            m == MODE_GLOBAL ? d->transformation.offset[2] : 0.0, &increment);
         if (status != X3PIO_OK)
         {
             return x3pio_fail(&writer->message, status,
@@ -501,6 +490,18 @@ x3pio_status x3pio_write_z(x3pio_writer *writer, const x3pio_layout *layout,
     x3pio_const_fields from;
     x3pio_const_fields_init(&from);
     from.z = (x3pio_const_field){src, *layout};
-    return write_rows(writer, &from, x3pio_document_point_count(d),
-                      MODE_POINTS);
+    return write_rows(writer, &from, x3pio_document_point_count(d), m);
+}
+
+x3pio_status x3pio_write_z_matrix(x3pio_writer *writer,
+                                  const x3pio_layout *layout, const void *src)
+{
+    return write_matrix(writer, layout, src, MODE_POINTS);
+}
+
+x3pio_status x3pio_write_global_z_matrix(x3pio_writer *writer,
+                                         const x3pio_layout *layout,
+                                         const void *src)
+{
+    return write_matrix(writer, layout, src, MODE_GLOBAL);
 }

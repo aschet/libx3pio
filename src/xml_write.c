@@ -394,7 +394,7 @@ x3pio_status x3pio_xml_build(const x3pio_document *d, x3pio_xml_emit emit,
     {
         const char code[2] = {
             d->axes[k].type == X3PIO_AXIS_INCREMENTAL ? 'I' : 'A', '\0'};
-        const char data[2] = {type_code(d->axes[k].storage), '\0'};
+        const char data[2] = {type_code(d->axes[k].data_type), '\0'};
         open_element(&o, axis_names[k]);
         leaf_text(&o, "AxisType", code);
         leaf_text(&o, "DataType", data);

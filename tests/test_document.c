@@ -23,7 +23,7 @@ static void test_defaults(void)
     CHECK(x3pio_document_feature(d) == X3PIO_SURFACE);
     CHECK(x3pio_document_axis(d, X3PIO_X).type == X3PIO_AXIS_INCREMENTAL);
     CHECK(x3pio_document_axis(d, X3PIO_Z).type == X3PIO_AXIS_ABSOLUTE);
-    CHECK(x3pio_document_axis(d, X3PIO_Z).storage == X3PIO_TYPE_DOUBLE);
+    CHECK(x3pio_document_axis(d, X3PIO_Z).data_type == X3PIO_TYPE_DOUBLE);
     CHECK(x3pio_document_axis(d, X3PIO_Y).increment == 1.0);
     CHECK(!x3pio_document_has_metadata(d));
     CHECK_STRING(x3pio_document_creator(d), "");
@@ -54,7 +54,7 @@ static void test_descriptions(void)
     CHECK(x3pio_document_feature(d) == X3PIO_SURFACE);
     CHECK(equals(x3pio_document_axis(d, X3PIO_X).increment, 1e-6));
     CHECK(equals(x3pio_document_axis(d, X3PIO_Y).increment, 2e-6));
-    CHECK(x3pio_document_axis(d, X3PIO_Z).storage == X3PIO_TYPE_FLOAT);
+    CHECK(x3pio_document_axis(d, X3PIO_Z).data_type == X3PIO_TYPE_FLOAT);
     CHECK(x3pio_document_point_count(d) == 640 * 480);
     CHECK_OK(x3pio_document_validate(d, NULL));
 
@@ -76,7 +76,7 @@ static void test_descriptions(void)
     {
         const x3pio_axis axis = x3pio_document_axis(d, (x3pio_coordinate)c);
         CHECK(axis.type == X3PIO_AXIS_ABSOLUTE
-              && axis.storage == X3PIO_TYPE_INT32
+              && axis.data_type == X3PIO_TYPE_INT32
               && equals(axis.increment, 1e-8));
     }
     CHECK_OK(x3pio_document_validate(d, NULL));
@@ -218,14 +218,14 @@ static void test_setters(void)
                  x3pio_document_set_axis(d, X3PIO_X, &axis));
     axis.increment = 1e-3;
     CHECK_OK(x3pio_document_set_axis(d, X3PIO_X, &axis));
-    CHECK(x3pio_document_axis(d, X3PIO_X).storage == X3PIO_TYPE_INT16);
+    CHECK(x3pio_document_axis(d, X3PIO_X).data_type == X3PIO_TYPE_INT16);
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
                  x3pio_document_set_axis(d, (x3pio_coordinate)3, &axis));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_document_set_axis(d, X3PIO_X, NULL));
     /* An incremental axis does not store, so its type does not matter. */
     axis = (x3pio_axis){X3PIO_AXIS_INCREMENTAL, X3PIO_TYPE_UINT8, 2.0};
     CHECK_OK(x3pio_document_set_axis(d, X3PIO_Y, &axis));
-    CHECK(x3pio_document_axis(d, X3PIO_Y).storage == X3PIO_TYPE_DOUBLE);
+    CHECK(x3pio_document_axis(d, X3PIO_Y).data_type == X3PIO_TYPE_DOUBLE);
 
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
                  x3pio_document_set_revision(d, (x3pio_revision)7));
@@ -331,7 +331,7 @@ static void test_copy(void)
     CHECK_STRING(x3pio_document_model(b), "tool");
     const x3pio_transformation copied = x3pio_document_transformation(b);
     CHECK(copied.offset[0] == 3.0);
-    CHECK(x3pio_document_axis(b, X3PIO_X).storage == X3PIO_TYPE_INT16);
+    CHECK(x3pio_document_axis(b, X3PIO_X).data_type == X3PIO_TYPE_INT16);
     /* The copy is independent. */
     CHECK_OK(x3pio_document_set_creator(a, "someone else"));
     CHECK_STRING(x3pio_document_creator(b), "me");
@@ -352,12 +352,13 @@ static void test_profile_absolute(void)
         d, 50, X3PIO_TYPE_INT16, 1e-9, 2));
     CHECK(x3pio_document_feature(d) == X3PIO_PROFILE);
     x3pio_axis axis = x3pio_document_axis(d, X3PIO_X);
-    CHECK(axis.type == X3PIO_AXIS_ABSOLUTE && axis.storage == X3PIO_TYPE_INT16
+    CHECK(axis.type == X3PIO_AXIS_ABSOLUTE && axis.data_type == X3PIO_TYPE_INT16
           && equals(axis.increment, 1e-9));
     axis = x3pio_document_axis(d, X3PIO_Y);
     CHECK(axis.type == X3PIO_AXIS_INCREMENTAL);
     axis = x3pio_document_axis(d, X3PIO_Z);
-    CHECK(axis.type == X3PIO_AXIS_ABSOLUTE && axis.storage == X3PIO_TYPE_INT16);
+    CHECK(axis.type == X3PIO_AXIS_ABSOLUTE
+          && axis.data_type == X3PIO_TYPE_INT16);
     const x3pio_dimensions dims = x3pio_document_dimensions(d);
     CHECK(dims.size_x == 50 && dims.size_y == 1 && dims.size_z == 2
           && !dims.list);
@@ -401,7 +402,7 @@ static void test_pointer_getters(void)
         CHECK_OK(x3pio_document_get_axis(d, (x3pio_coordinate)k, &by_pointer));
         const x3pio_axis by_value = x3pio_document_axis(d, (x3pio_coordinate)k);
         CHECK(by_pointer.type == by_value.type
-              && by_pointer.storage == by_value.storage
+              && by_pointer.data_type == by_value.data_type
               && by_pointer.increment == by_value.increment);
     }
     x3pio_axis axis;

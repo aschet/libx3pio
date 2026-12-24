@@ -15,7 +15,7 @@
  *    options.
  * -# x3pio_create_file() (in `<x3pio/file.h>`) or x3pio_create_memory() starts
  *    the file from a document, which fixes the layout of the points.
- * -# x3pio_write_z() writes the z coordinates of all points, or
+ * -# x3pio_write_z_matrix() writes the z coordinates of all points, or
  *    x3pio_write_points() or x3pio_write_data() writes 3-d points in metres or
  *    as the file stores them, in parts, in the order of the file, until all
  *    points of the document are written.
@@ -216,8 +216,8 @@ X3PIO_API x3pio_status x3pio_write_data(x3pio_writer *writer,
  * layout is X3PIO_TYPE_FLOAT or X3PIO_TYPE_DOUBLE, NaN and infinity mark the
  * points that were not measured, and `valid` cannot be bound.
  *
- * A program that has coordinates in another coordinate system uses
- * x3pio_write_points_in().
+ * A program that has points in the global coordinate system writes them with
+ * x3pio_write_global_points().
  *
  * @param[in,out] writer The writer.
  * @param[in] from The buffers to write.
@@ -232,35 +232,27 @@ X3PIO_API x3pio_status x3pio_write_points(x3pio_writer *writer,
                                           size_t points);
 
 /**
- * Writes the next 3-d points from coordinates in metres in a coordinate
- * system that the program chooses, see x3pio_coordinate_system. With
- * X3PIO_COORDINATES_VIEW it is x3pio_write_points().
- * X3PIO_COORDINATES_VIEW_OFFSET subtracts the offset of each axis, and
- * X3PIO_COORDINATES_GLOBAL undoes the rotation and the offset of the
- * transformation, in double precision, so a program that holds floats loses
- * nothing to the transformation. The transformation is the one of the document,
- * which has to be set before the file is created.
+ * Writes the next 3-d points from coordinates in metres in the global
+ * coordinate system. The writer takes them to the view system with the inverse
+ * of the transformation of the document, which the file states, and stores them
+ * as x3pio_write_points() does. The buffers of the program are not changed. The
+ * file must store x, y and z, as a point cloud does. A point with a coordinate
+ * that is NaN or infinite was not measured.
  *
- * The rotation acts on a whole point, so with X3PIO_COORDINATES_GLOBAL x, y and
- * z have to be bound, also an axis that the file does not store, an
- * incremental one: its coordinate is needed to find the others, and the
- * position it gives in the view system is not checked against the axis. NaN and
- * infinity in any coordinate mark a point that was not measured. The rules of
- * x3pio_write_points() apply otherwise, and calls with different coordinate
- * systems may follow each other.
+ * Set the transformation of the document before the file is created.
+ * x3pio_transformation_center() gives it an offset that keeps the stored values
+ * small.
  *
  * @param[in,out] writer The writer.
- * @param system The coordinate system of the buffers.
  * @param[in] from The buffers to write.
  * @param points The number of 3-d points to write.
- * @retval X3PIO_ERR_ARGUMENT As for x3pio_write_points(), `system` is not a
- * coordinate system, or x, y or z is not bound with X3PIO_COORDINATES_GLOBAL.
+ * @retval X3PIO_ERR_ARGUMENT As for x3pio_write_points(), or the file does not
+ * store x, y and z.
  * @return Otherwise the errors of x3pio_write_points().
  */
-X3PIO_API x3pio_status x3pio_write_points_in(x3pio_writer *writer,
-                                             x3pio_coordinate_system system,
-                                             const x3pio_const_fields *from,
-                                             size_t points);
+X3PIO_API x3pio_status x3pio_write_global_points(x3pio_writer *writer,
+                                                 const x3pio_const_fields *from,
+                                                 size_t points);
 
 /**
  * Writes the z coordinates of all points in metres from a buffer that lies in
@@ -268,9 +260,9 @@ X3PIO_API x3pio_status x3pio_write_points_in(x3pio_writer *writer,
  * array. The file must store z alone, that is, its x and y axes are
  * incremental.
  *
- * The layout is that of x3pio_read_z(): the point (u, v) of the first layer is
- * at `src + v * layout.row_stride + u * layout.element_stride`, and the next
- * layer follows the runs of the first one. For an integer type with
+ * The layout is that of x3pio_read_z_matrix(): the point (u, v) of the first
+ * layer is at `src + v * layout.row_stride + u * layout.element_stride`, and
+ * the next layer follows the runs of the first one. For an integer type with
  * X3PIO_AUTO_INCREMENT the increment is selected from the z coordinates. NaN
  * and infinity label points that were not measured. Call x3pio_end_file()
  * afterwards.
@@ -286,9 +278,28 @@ X3PIO_API x3pio_status x3pio_write_points_in(x3pio_writer *writer,
  * its increment.
  * @retval X3PIO_ERR_IO The file or the container could not be written.
  */
-X3PIO_API x3pio_status x3pio_write_z(x3pio_writer *writer,
-                                     const x3pio_layout *layout,
-                                     const void *src);
+X3PIO_API x3pio_status x3pio_write_z_matrix(x3pio_writer *writer,
+                                            const x3pio_layout *layout,
+                                            const void *src);
+
+/**
+ * Writes the z coordinates of all points from z of the global coordinate
+ * system: x3pio_write_z_matrix() with the offset of z of the transformation of
+ * the document subtracted. The transformation must not have a rotation, under
+ * which z of the global system is no matrix. The buffer of the program is not
+ * changed, and X3PIO_AUTO_INCREMENT selects the increment from the values that
+ * the file stores.
+ *
+ * @param[in,out] writer The writer.
+ * @param[in] layout The layout of the buffer, of floats or doubles.
+ * @param[in] src The z coordinates.
+ * @retval X3PIO_ERR_ARGUMENT As for x3pio_write_z_matrix(), or the
+ * transformation has a rotation.
+ * @return Otherwise the errors of x3pio_write_z_matrix().
+ */
+X3PIO_API x3pio_status x3pio_write_global_z_matrix(x3pio_writer *writer,
+                                                   const x3pio_layout *layout,
+                                                   const void *src);
 
 /**
  * Adds a file of a vendor to the container. The same call serves both

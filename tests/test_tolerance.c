@@ -64,8 +64,9 @@ static x3pio_status try_read(archive *a, bool verify, double *z)
     if (status == X3PIO_OK)
     {
         double local[12];
-        status = x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
-                              z != NULL ? z : local);
+        status =
+            x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
+                                z != NULL ? z : local);
     }
     x3pio_reader_free(reader);
     x3pio_buffer_free(&keep);
@@ -1295,8 +1296,8 @@ static void test_damaged_zip(void)
         if (status == X3PIO_OK)
         {
             double z[12];
-            (void)x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
-                               z);
+            (void)x3pio_read_z_matrix(
+                reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z);
         }
         x3pio_reader_free(reader);
         x3pio_buffer_free(&damaged);

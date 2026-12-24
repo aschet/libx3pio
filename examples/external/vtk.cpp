@@ -85,9 +85,10 @@ struct Data
 // gives the index of the point times the increments. A point
 // that was not measured is NaN in each coordinate that the file stores, and a
 // file with absolute axes or a cloud stores all three. The points are in
-// the coordinate system of the file, which shows the part itself; the global
-// coordinates of the machine come from x3pio_read_points_in(). The file can
-// be read in pieces of points.
+// the coordinate system of the file, which shows the part itself;
+// x3pio_transformation_apply() with the transformation of the document gives
+// the global coordinates of the machine. The file can be read in pieces of
+// points.
 Data read_data(x3pio_reader *reader)
 {
     const x3pio_document *document = x3pio_reader_document(reader);

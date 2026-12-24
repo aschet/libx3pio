@@ -56,8 +56,8 @@ static int write_surface(const char *path, x3pio_revision revision,
     {
         /* The layout says how the z coordinates lie in memory: here, floats
          * that follow each other. */
-        status = x3pio_write_z(writer, x3pio_layout_packed(X3PIO_TYPE_FLOAT),
-                               heights);
+        status = x3pio_write_z_matrix(
+            writer, x3pio_layout_packed(X3PIO_TYPE_FLOAT), heights);
     }
     if (status == X3PIO_OK)
     {

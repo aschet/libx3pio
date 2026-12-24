@@ -224,7 +224,7 @@ static bool rewrite(x3pio_reader *reader, x3pio_revision revision,
         {
             stored[k] = malloc(count * 8);
             *slots[k] =
-                (x3pio_field){stored[k], *x3pio_layout_packed(axis.storage)};
+                (x3pio_field){stored[k], *x3pio_layout_packed(axis.data_type)};
         }
     }
     into.valid = (x3pio_field){mask, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
@@ -244,7 +244,7 @@ static bool rewrite(x3pio_reader *reader, x3pio_revision revision,
             const x3pio_axis axis =
                 x3pio_document_axis(doc, (x3pio_coordinate)k);
             *targets[k] = (x3pio_const_field){
-                stored[k], *x3pio_layout_packed(axis.storage)};
+                stored[k], *x3pio_layout_packed(axis.data_type)};
         }
     }
     from.valid =
@@ -502,7 +502,8 @@ static void test_standard_example(void)
     x3pio_timestamp_format(&date, text, sizeof text);
     CHECK_STRING(text, "2007-04-30T13:58:02.6+02:00");
     double z[16];
-    CHECK_OK(x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
+    CHECK_OK(
+        x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
     CHECK(equals(z[0], 4.86219120804151E-0006));
     CHECK(isnan(z[7]));
     x3pio_reader_free(reader);

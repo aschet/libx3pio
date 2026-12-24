@@ -228,6 +228,13 @@ x3pio_status x3pio_document_copy(x3pio_document *dst, const x3pio_document *src)
     return X3PIO_OK;
 }
 
+bool x3pio_document_has_z_matrix(const x3pio_document *document)
+{
+    return document != NULL && !document->dims.list
+           && document->axes[X3PIO_X].type == X3PIO_AXIS_INCREMENTAL
+           && document->axes[X3PIO_Y].type == X3PIO_AXIS_INCREMENTAL;
+}
+
 size_t x3pio_document_point_count(const x3pio_document *document)
 {
     size_t count = 0;
@@ -310,9 +317,9 @@ x3pio_status x3pio_document_set_axis(x3pio_document *document,
         return X3PIO_ERR_ARGUMENT;
     }
     document->axes[coordinate] = *axis;
-    if (!x3pio_type_is_stored(axis->storage))
+    if (!x3pio_type_is_stored(axis->data_type))
     {
-        document->axes[coordinate].storage = X3PIO_TYPE_DOUBLE;
+        document->axes[coordinate].data_type = X3PIO_TYPE_DOUBLE;
     }
     return X3PIO_OK;
 }
@@ -470,7 +477,7 @@ size_t x3pio_document_record_size(const x3pio_document *document)
     {
         if (document->axes[k].type == X3PIO_AXIS_ABSOLUTE)
         {
-            size += x3pio_type_size(document->axes[k].storage);
+            size += x3pio_type_size(document->axes[k].data_type);
         }
     }
     return size;
@@ -484,7 +491,7 @@ size_t x3pio_document_record_offset(const x3pio_document *document,
     {
         if (document->axes[k].type == X3PIO_AXIS_ABSOLUTE)
         {
-            offset += x3pio_type_size(document->axes[k].storage);
+            offset += x3pio_type_size(document->axes[k].data_type);
         }
     }
     return offset;

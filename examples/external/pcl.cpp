@@ -68,11 +68,10 @@ x3pio_const_fields fields_of(const Cloud &cloud)
 // PCL has it. A list of points is an unorganized cloud, which has a height of 1
 // and all points in the width. Where a file stores no x and y, the library
 // gives the position in the grid times the increments. Of a file with layers,
-// the first one is read. The points are in the global coordinate system, as
-// the transformation of the file puts them: a cloud is usually registered with
-// other clouds, which are in the coordinate system of the machine. The library
-// rotates them in double precision before it stores the floats of the cloud.
-// x3pio_read_points() would give the points as the file holds them.
+// the first one is read. A cloud is
+// usually registered with other clouds, which are in the global coordinate
+// system, so the points of the file, which are in the view system, are placed
+// by the transformation of the file.
 Cloud read_cloud(const char *path)
 {
     Reader reader{nullptr, x3pio_reader_free};
@@ -97,9 +96,14 @@ Cloud read_cloud(const char *path)
     // a row of the cloud. A list of points is an unorganized cloud with the
     // width of the list.
     const x3pio_fields into = fields_of(cloud);
-    check(x3pio_read_points_in(reader.get(), X3PIO_COORDINATES_GLOBAL, &into,
-                               cloud.points.size()),
+    check(x3pio_read_points(reader.get(), &into, cloud.points.size()),
           x3pio_reader_error_message(reader.get()));
+    // In the buffers of the cloud.
+    const x3pio_transformation pose = x3pio_document_transformation(document);
+    const x3pio_const_fields view =
+        fields_of(static_cast<const Cloud &>(cloud));
+    check(x3pio_transformation_apply(&pose, &view, &into, cloud.points.size()),
+          "the transformation cannot be applied");
     return cloud;
 }
 
@@ -112,8 +116,7 @@ void write_cloud(const char *path, const Cloud &cloud)
                                            X3PIO_TYPE_FLOAT, 1.0);
     x3pio_document_set_software_metadata(document.get(), "pcl", "1.0");
     // The points are in the global coordinate system and the transformation of
-    // the new file is the identity, so they are stored as they are. A file with
-    // a transformation takes them with x3pio_write_points_in().
+    // the new file is the identity, so its view system is the global one.
 
     x3pio_writer *opened = nullptr;
     x3pio_writer_create(&opened);

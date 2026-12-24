@@ -56,10 +56,10 @@ int main(void)
     x3pio_writer *writer = NULL;
     expect(x3pio_writer_create(&writer) == X3PIO_OK, "writer");
     expect(x3pio_create_file(writer, path, document) == X3PIO_OK, "create");
-    expect(
-        x3pio_write_z(writer, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), heights)
-            == X3PIO_OK,
-        "write");
+    expect(x3pio_write_z_matrix(writer, x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
+                                heights)
+               == X3PIO_OK,
+           "write");
     expect(x3pio_end_file(writer) == X3PIO_OK, "end");
     x3pio_writer_free(writer);
     x3pio_document_free(document);

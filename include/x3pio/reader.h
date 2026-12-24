@@ -14,7 +14,7 @@
  *    and x3pio_reader_set_chunk() set the options.
  * -# x3pio_open_file() or x3pio_open_memory() opens the
  *    file and reads its document, which x3pio_reader_document() returns.
- * -# x3pio_read_z() reads the z coordinates of all points, or
+ * -# x3pio_read_z_matrix() reads the z matrix of a file, or
  *    x3pio_read_points() or x3pio_read_data() reads 3-d points in metres or
  *    as the file stores them, in parts, in the order of the file.
  * -# x3pio_reader_free() releases the reader.
@@ -194,8 +194,8 @@ X3PIO_API x3pio_status x3pio_read_data(x3pio_reader *reader,
  * point that was not measured is NaN in every bound field that the file stores,
  * whereas `valid` cannot be bound.
  *
- * The coordinates are not rotated or shifted. x3pio_read_points_in() reads them
- * in the other coordinate systems.
+ * The coordinates are not rotated or shifted: x3pio_read_global_points()
+ * applies the transformation of the document.
  *
  * @param[in,out] reader The reader.
  * @param[in] into The buffers to fill.
@@ -209,35 +209,19 @@ X3PIO_API x3pio_status x3pio_read_points(x3pio_reader *reader,
                                          size_t points);
 
 /**
- * Reads the next 3-d points as coordinates in metres in a coordinate system
- * that the program chooses, see x3pio_coordinate_system. With
- * X3PIO_COORDINATES_VIEW it is x3pio_read_points().
- * X3PIO_COORDINATES_VIEW_OFFSET adds the offset of each axis, and
- * X3PIO_COORDINATES_GLOBAL applies the rotation and the offset of the
- * transformation. The transformation is applied in double precision before a
- * coordinate is stored in the type of its buffer, which matters for buffers of
- * floats and for transformations with a large offset: a program that applies
- * the transformation to floats itself loses digits.
- *
- * The rotation acts on a whole point, so with X3PIO_COORDINATES_GLOBAL x, y and
- * z have to be bound, and a point that was not measured is NaN in all three
- * coordinates. A shift acts on each axis alone, so
- * X3PIO_COORDINATES_VIEW_OFFSET binds any of the fields, for example z alone.
- * The rules of x3pio_read_points() apply otherwise, and calls with different
- * coordinate systems may follow each other.
+ * Reads the next 3-d points as coordinates in metres in the global coordinate
+ * system: x3pio_read_points() with the transformation of the document applied.
+ * Any of x, y and z may be bound. A point that was not measured is NaN in each
+ * of them.
  *
  * @param[in,out] reader The reader.
- * @param system The coordinate system of the buffers.
  * @param[in] into The buffers to fill.
  * @param points The number of 3-d points to read.
- * @retval X3PIO_ERR_ARGUMENT As for x3pio_read_points(), `system` is not a
- * coordinate system, or x, y or z is not bound with X3PIO_COORDINATES_GLOBAL.
- * @return Otherwise the errors of x3pio_read_points().
+ * @return The errors of x3pio_read_points().
  */
-X3PIO_API x3pio_status x3pio_read_points_in(x3pio_reader *reader,
-                                            x3pio_coordinate_system system,
-                                            const x3pio_fields *into,
-                                            size_t points);
+X3PIO_API x3pio_status x3pio_read_global_points(x3pio_reader *reader,
+                                                const x3pio_fields *into,
+                                                size_t points);
 
 /**
  * Skips the next points without delivering them, for example the layers of a
@@ -253,10 +237,16 @@ X3PIO_API x3pio_status x3pio_read_points_in(x3pio_reader *reader,
 X3PIO_API x3pio_status x3pio_skip_points(x3pio_reader *reader, size_t points);
 
 /**
- * Reads the z coordinates of all points in metres into a buffer that lies in
- * memory as the layout specifies. x3pio_layout_packed() specifies a plain
- * array. It is x3pio_read_points() for z alone, for all points: the layers
- * follow each other.
+ * Reads the matrix of z coordinates of a file: those of all points, in metres,
+ * into a buffer that lies in memory as the layout specifies.
+ * x3pio_layout_packed() specifies a plain array. It is x3pio_read_points() for
+ * z alone, for all points: the layers follow each other.
+ *
+ * It is for files whose x and y axes are incremental, as most instruments write
+ * them: the z coordinates are then a function of the position in the matrix. A
+ * point cloud, or a file that stores x or y, has points that are free in the
+ * plane, and z alone says nothing about where they are. Such a file is read
+ * with x3pio_read_points().
  *
  * The point (u, v) of the first layer is stored at `dst + v * layout.row_stride
  * + u * layout.element_stride`, and the next layer follows the runs of the
@@ -270,13 +260,33 @@ X3PIO_API x3pio_status x3pio_skip_points(x3pio_reader *reader, size_t points);
  * @param[in,out] reader The reader.
  * @param[in] layout The layout of the buffer, of floats or doubles.
  * @param[out] dst The buffer for the z coordinates.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null or the layout is invalid.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, the layout is invalid, or the
+ * file stores x or y.
  * @retval X3PIO_ERR_STATE No file is open, an earlier error ended the reading,
  * or points were read already.
  * @return Otherwise the errors of x3pio_read_points().
  */
-X3PIO_API x3pio_status x3pio_read_z(x3pio_reader *reader,
-                                    const x3pio_layout *layout, void *dst);
+X3PIO_API x3pio_status x3pio_read_z_matrix(x3pio_reader *reader,
+                                           const x3pio_layout *layout,
+                                           void *dst);
+
+/**
+ * Reads the matrix of z coordinates in the global coordinate system:
+ * x3pio_read_z_matrix() with the offset of z of the transformation added. The
+ * transformation must not have a rotation, under which z is no matrix any
+ * more; x3pio_read_global_points() reads such a file. The point (u, v) is at
+ * `x = u * step of x + offset of x` and `y = v * step of y + offset of y`.
+ *
+ * @param[in,out] reader The reader.
+ * @param[in] layout The layout of the buffer, of floats or doubles.
+ * @param[out] dst The buffer for the z coordinates.
+ * @retval X3PIO_ERR_ARGUMENT As for x3pio_read_z_matrix(), or the
+ * transformation has a rotation.
+ * @return Otherwise the errors of x3pio_read_z_matrix().
+ */
+X3PIO_API x3pio_status x3pio_read_global_z_matrix(x3pio_reader *reader,
+                                                  const x3pio_layout *layout,
+                                                  void *dst);
 
 /**
  * Returns the number of files of vendors that the container holds.

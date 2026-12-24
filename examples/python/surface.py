@@ -93,14 +93,14 @@ def load_library(argument):
     declare("x3pio_writer_create", c_int, POINTER(handle))
     declare("x3pio_writer_free", None, handle)
     declare("x3pio_create_file", c_int, handle, c_char_p, handle)
-    declare("x3pio_write_z", c_int, handle, POINTER(Layout), c_void_p)
+    declare("x3pio_write_z_matrix", c_int, handle, POINTER(Layout), c_void_p)
     declare("x3pio_end_file", c_int, handle)
     declare("x3pio_writer_error_message", c_char_p, handle)
     declare("x3pio_reader_create", c_int, POINTER(handle))
     declare("x3pio_reader_free", None, handle)
     declare("x3pio_open_file", c_int, handle, c_char_p)
     declare("x3pio_reader_document", handle, handle)
-    declare("x3pio_read_z", c_int, handle, POINTER(Layout), c_void_p)
+    declare("x3pio_read_z_matrix", c_int, handle, POINTER(Layout), c_void_p)
     declare("x3pio_reader_error_message", c_char_p, handle)
     return lib
 
@@ -132,7 +132,7 @@ def write_surface(lib, path, columns, rows, heights):
         address, _ = heights.buffer_info()
         layout = lib.x3pio_layout_packed(X3PIO_TYPE_FLOAT)
         check(
-            lib.x3pio_write_z(writer, layout, address),
+            lib.x3pio_write_z_matrix(writer, layout, address),
             lib.x3pio_writer_error_message(writer),
         )
         check(lib.x3pio_end_file(writer), lib.x3pio_writer_error_message(writer))
@@ -161,7 +161,7 @@ def read_surface(lib, path):
         address, _ = heights.buffer_info()
         layout = lib.x3pio_layout_packed(X3PIO_TYPE_DOUBLE)
         check(
-            lib.x3pio_read_z(reader, layout, address),
+            lib.x3pio_read_z_matrix(reader, layout, address),
             lib.x3pio_reader_error_message(reader),
         )
         return dimensions.size_x, dimensions.size_y, heights

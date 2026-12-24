@@ -78,7 +78,7 @@ Eigen::MatrixXd read_matrix(x3pio_reader *reader)
     Eigen::MatrixXd heights(static_cast<Eigen::Index>(size.size_y),
                             static_cast<Eigen::Index>(size.size_x));
     const x3pio_layout layout = layout_of(heights);
-    check(x3pio_read_z(reader, &layout, heights.data()),
+    check(x3pio_read_z_matrix(reader, &layout, heights.data()),
           x3pio_reader_error_message(reader));
     return heights;
 }
@@ -140,7 +140,7 @@ void write_matrix(const char *path, const x3pio_document *source,
     check(x3pio_create_file(writer.get(), path, document.get()),
           x3pio_writer_error_message(writer.get()));
     const x3pio_layout layout = layout_of(heights);
-    check(x3pio_write_z(writer.get(), &layout, heights.data()),
+    check(x3pio_write_z_matrix(writer.get(), &layout, heights.data()),
           x3pio_writer_error_message(writer.get()));
     check(x3pio_end_file(writer.get()),
           x3pio_writer_error_message(writer.get()));

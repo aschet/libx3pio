@@ -71,8 +71,8 @@ x3pio_status x3pio_writer_finish(x3pio_writer *writer)
         {
             integer = integer
                       || (out->axes[k].type == X3PIO_AXIS_ABSOLUTE
-                          && (out->axes[k].storage == X3PIO_TYPE_INT16
-                              || out->axes[k].storage == X3PIO_TYPE_INT32));
+                          && (out->axes[k].data_type == X3PIO_TYPE_INT16
+                              || out->axes[k].data_type == X3PIO_TYPE_INT32));
         }
         if (status == X3PIO_OK && ok && writer->missing_seen && integer
             && writer->bits != NULL)

@@ -152,7 +152,7 @@ static x3pio_status build_axis(state *s, size_t k, double *offset)
     }
     axis->type = index == 0 ? X3PIO_AXIS_INCREMENTAL : X3PIO_AXIS_ABSOLUTE;
     text = leaf_text(s, base + L_AXIS_DATA, &size);
-    axis->storage = X3PIO_TYPE_DOUBLE;
+    axis->data_type = X3PIO_TYPE_DOUBLE;
     if (size == 0)
     {
         if (axis->type == X3PIO_AXIS_ABSOLUTE)
@@ -166,7 +166,7 @@ static x3pio_status build_axis(state *s, size_t k, double *offset)
         static const x3pio_type types[4] = {X3PIO_TYPE_INT16, X3PIO_TYPE_INT32,
                                             X3PIO_TYPE_FLOAT,
                                             X3PIO_TYPE_DOUBLE};
-        axis->storage = types[index];
+        axis->data_type = types[index];
     }
     else
     {
@@ -353,7 +353,7 @@ static x3pio_status build_datums(state *s)
         for (size_t k = 0; k < absolute; ++k)
         {
             const double value = s->values[from + k];
-            const x3pio_type type = d->axes[axes[k]].storage;
+            const x3pio_type type = d->axes[axes[k]].data_type;
             if (type == X3PIO_TYPE_INT16 || type == X3PIO_TYPE_INT32)
             {
                 const double limit =

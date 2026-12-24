@@ -18,10 +18,10 @@
  *   were measured.
  * - x3pio_decode_values() and x3pio_encode_values() convert between the stored
  *   values of an axis and metres, and x3pio_decode_points() turns stored values
- *   into points in a coordinate system. They need no reader or writer.
+ *   into points. They need no reader or writer.
  * - x3pio_read_points() and x3pio_write_points() transfer 3-d points in metres,
- *   and x3pio_read_z() and x3pio_write_z() transfer the z coordinates of all
- *   points.
+ *   and x3pio_read_z_matrix() and x3pio_write_z_matrix() transfer the matrix of
+ * z coordinates of a file whose x and y axes are incremental.
  *
  * @par Points That Were Not Measured
  * A file of floats marks a point that was not measured by NaN in z. A file of
@@ -30,15 +30,18 @@
  * whatever the file holds.
  *
  * @par Coordinate Systems
- * Metres are in the view coordinate system of the file. The transformation of
- * the document puts them in the global one: x3pio_read_points_in() and
- * x3pio_write_points_in() do it while the points are transferred, in double
- * precision, and x3pio_transformation_to_global() converts a single point.
+ * A file holds its points in the view coordinate system, and the
+ * transformation of the document is the pose of that system in the global one.
+ * x3pio_read_points(), x3pio_write_points() and the functions of the z matrix
+ * give and take view coordinates. Those with `global` in their name apply the
+ * transformation on the way, so that the file holds view coordinates in either
+ * case. x3pio_transformation_apply() places points in buffers, and
+ * x3pio_transformation_to_global() one point.
  *
  * @par Increment
  * A file of integers trades range against resolution by the increment of its
  * axis. x3pio_suggest_increment_for_range() and x3pio_suggest_increment() give
- * the smallest increment that fits the values, and x3pio_write_z() uses
+ * the smallest increment that fits the values, and x3pio_write_z_matrix() uses
  * it if the z axis of the document has X3PIO_AUTO_INCREMENT.
  */
 
@@ -120,11 +123,11 @@ X3PIO_API x3pio_status x3pio_encode_values(const x3pio_axis *axis,
                                            void *stored, unsigned char *valid);
 
 /**
- * Converts points that were read as stored values into coordinates in metres,
- * in the coordinate system that the program chooses. It gives the same numbers
- * as x3pio_read_points_in() for the same points, so a program can read the
- * values as the file has them with x3pio_read_data(), keep them, and still have
- * the points: the file is read once, and no reader is needed.
+ * Converts points that were read as stored values into coordinates in metres of
+ * the view coordinate system. It gives the same numbers as x3pio_read_points()
+ * for the same points, so a program can read the values as the file has them
+ * with x3pio_read_data(), keep them, and still have the points: the file is
+ * read once, and no reader is needed.
  *
  * `raw` holds the buffers that x3pio_read_data() filled: the stored values of
  * the axes that the file stores, and the mask. The points are the ones from
@@ -133,31 +136,79 @@ X3PIO_API x3pio_status x3pio_encode_values(const x3pio_axis *axis,
  * the coordinate of an incremental axis is the index of the point along it
  * times its increment. `out` receives the coordinates in the buffers of floats
  * or doubles; those that are bound are converted. A point that was not
- * measured, by its mask or by a stored coordinate that is not finite, is NaN,
- * in all three coordinates for X3PIO_COORDINATES_GLOBAL. The buffers are lists
- * of points: their row strides are not used, so any part of a matrix can be
- * converted.
+ * measured, by its mask or by a stored coordinate that is not finite, is NaN in
+ * the coordinates that the file stores. The buffers are lists of points: their
+ * row strides are not used, so any part of a matrix can be converted.
  *
- * @param[in] document The document of the file, with the axes and the
- * transformation.
- * @param system The coordinate system of the result.
+ * @param[in] document The document of the file, with the axes.
  * @param[in] raw The stored values and the mask of the points. A stored axis
  * whose coordinate is wanted has to be bound, with the type of the axis; an
  * axis that the file does not store cannot be bound.
  * @param first The index of the first point in the file.
  * @param points The number of points.
- * @param[out] out The coordinates in metres. Its `valid` cannot be bound. With
- * X3PIO_COORDINATES_GLOBAL x, y and z have to be bound.
+ * @param[out] out The coordinates in metres. Its `valid` cannot be bound.
  * @retval X3PIO_ERR_ARGUMENT A pointer is null, the points lie beyond the end
- * of the file, no coordinate is bound, a stored axis is missing, a type or a
- * layout is invalid, or `system` is not a coordinate system.
+ * of the file, no coordinate is bound, a stored axis is missing, or a type or a
+ * layout is invalid.
  * @retval X3PIO_ERR_RANGE A coordinate does not fit the type of its buffer.
  */
 X3PIO_API x3pio_status x3pio_decode_points(const x3pio_document *document,
-                                           x3pio_coordinate_system system,
                                            const x3pio_const_fields *raw,
                                            size_t first, size_t points,
                                            const x3pio_fields *out);
+
+/**
+ * Applies a transformation to points: each result is `R * p + O` of a point p.
+ * With the transformation of a document it takes points of the view coordinate
+ * system to the global one, and with its inverse, see
+ * x3pio_transformation_invert(), points of the global system to the view
+ * system. The arithmetic is in double precision.
+ *
+ * All three coordinates are needed, since a rotation mixes them. A point with a
+ * coordinate that is not finite, or that the mask `from->valid` marks by 0, is
+ * NaN in all three coordinates of the result. The buffers of the result may be
+ * the buffers of the points. The buffers are lists of points: their row strides
+ * are not used.
+ *
+ * @param[in] transformation The transformation, which has to be valid.
+ * @param[in] from The points, x, y and z in floats or doubles, and optionally a
+ * mask in bytes of the type X3PIO_TYPE_UINT8.
+ * @param[out] to Receives x, y and z in floats or doubles. Its `valid` cannot
+ * be bound.
+ * @param points The number of points.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, the transformation is not
+ * valid, a coordinate is not bound, or a type or a layout is invalid.
+ * @retval X3PIO_ERR_RANGE A coordinate does not fit the type of its buffer.
+ */
+X3PIO_API x3pio_status x3pio_transformation_apply(
+    const x3pio_transformation *transformation, const x3pio_const_fields *from,
+    const x3pio_fields *to, size_t points);
+
+/**
+ * Sets the offset of a transformation to the centre of the box around points of
+ * the global coordinate system, so that the values that a file stores are
+ * small, as the standard recommends. Set it on the transformation before the
+ * transformation is given to a document. The rotation is not changed.
+ *
+ * Only the offsets of the bound coordinates are set: with z alone, as for
+ * x3pio_write_global_z_matrix(), the offsets of x and y stay. A point with a
+ * coordinate that is not finite, or that the mask marks by 0, does not count,
+ * and without any point the offset stays. The buffers are lists of values:
+ * their row strides are not used.
+ *
+ * A program that does not have all points yet may set the offset to any point
+ * near them, such as the centre of its measuring range.
+ *
+ * @param[in,out] transformation The transformation.
+ * @param[in] points The points, floats or doubles, and optionally a mask in
+ * bytes of the type X3PIO_TYPE_UINT8.
+ * @param count The number of points.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, no coordinate is bound, or a
+ * type or a layout is invalid.
+ */
+X3PIO_API x3pio_status
+x3pio_transformation_center(x3pio_transformation *transformation,
+                            const x3pio_const_fields *points, size_t count);
 
 /**
  * Returns the increment that uses the range of an integer type best for z
@@ -174,9 +225,9 @@ X3PIO_API double x3pio_suggest_increment_for_range(x3pio_type type,
 
 /**
  * Determines the increment for a matrix of z coordinates in metres, as
- * x3pio_write_z() does: the range of the finite z coordinates is determined and
- * passed to x3pio_suggest_increment_for_range(). It is for x3pio_write_data()
- * with an integer type.
+ * x3pio_write_z_matrix() does: the range of the finite z coordinates is
+ * determined and passed to x3pio_suggest_increment_for_range(). It is for
+ * x3pio_write_data() with an integer type.
  *
  * @param type The type of the axis.
  * @param[in] layout The layout of the buffer.

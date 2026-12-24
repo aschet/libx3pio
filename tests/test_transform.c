@@ -460,6 +460,21 @@ static x3pio_document *patch_document(const x3pio_transformation *t)
     return d;
 }
 
+/* Reads the points of a file and places them with its transformation. */
+static void read_placed(x3pio_reader *reader, const x3pio_fields *into,
+                        size_t count)
+{
+    CHECK_OK(x3pio_read_points(reader, into, count));
+    const x3pio_transformation pose =
+        x3pio_document_transformation(x3pio_reader_document(reader));
+    x3pio_const_fields view;
+    x3pio_const_fields_init(&view);
+    view.x = (x3pio_const_field){into->x.data, into->x.layout};
+    view.y = (x3pio_const_field){into->y.data, into->y.layout};
+    view.z = (x3pio_const_field){into->z.data, into->z.layout};
+    CHECK_OK(x3pio_transformation_apply(&pose, &view, into, count));
+}
+
 /* A sensor on a machine, a part on the table: the pose of the sensor in the
  * machine, and the alignment of the part in the machine, which a measurement
  * program sets before the first point. The patch lies in the part system. */
@@ -499,14 +514,25 @@ static void test_measurement(void)
     x3pio_buffer bytes;
     x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, d, &bytes));
-    x3pio_const_fields from;
-    x3pio_const_fields_init(&from);
     const x3pio_layout *packed = x3pio_layout_packed(X3PIO_TYPE_DOUBLE);
-    from.x = (x3pio_const_field){gx, *packed};
-    from.y = (x3pio_const_field){gy, *packed};
-    from.z = (x3pio_const_field){gz, *packed};
+    x3pio_const_fields part;
+    x3pio_const_fields_init(&part);
+    part.x = (x3pio_const_field){gx, *packed};
+    part.y = (x3pio_const_field){gy, *packed};
+    part.z = (x3pio_const_field){gz, *packed};
+    x3pio_transformation part_to_sensor;
+    CHECK_OK(x3pio_transformation_invert(&sensor_in_part, &part_to_sensor));
+    double sx[COUNT];
+    double sy[COUNT];
+    double sz[COUNT];
+    x3pio_fields sensor;
+    x3pio_fields_init(&sensor);
+    sensor.x = (x3pio_field){sx, *packed};
+    sensor.y = (x3pio_field){sy, *packed};
+    sensor.z = (x3pio_field){sz, *packed};
     CHECK_OK(
-        x3pio_write_points_in(writer, X3PIO_COORDINATES_GLOBAL, &from, COUNT));
+        x3pio_transformation_apply(&part_to_sensor, &part, &sensor, COUNT));
+    CHECK_OK(x3pio_write_z_matrix(writer, packed, sz));
     CHECK_OK(x3pio_end_file(writer));
     x3pio_writer_free(writer);
 
@@ -532,8 +558,7 @@ static void test_measurement(void)
     }
     CHECK_OK(x3pio_reader_create(&reader));
     CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
-    CHECK_OK(
-        x3pio_read_points_in(reader, X3PIO_COORDINATES_GLOBAL, &into, COUNT));
+    read_placed(reader, &into, COUNT);
     x3pio_reader_free(reader);
     for (size_t i = 0; i < COUNT; ++i)
     {
@@ -582,8 +607,7 @@ static void test_measurement(void)
     x3pio_reader_free(reader);
     CHECK_OK(x3pio_reader_create(&reader));
     CHECK_OK(x3pio_open_memory(reader, second.data, second.size));
-    CHECK_OK(
-        x3pio_read_points_in(reader, X3PIO_COORDINATES_GLOBAL, &into, COUNT));
+    read_placed(reader, &into, COUNT);
     x3pio_reader_free(reader);
     for (size_t i = 0; i < COUNT; ++i)
     {

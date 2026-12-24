@@ -223,6 +223,19 @@ X3PIO_API x3pio_status x3pio_document_get_dimensions(
     const x3pio_document *document, x3pio_dimensions *dimensions);
 
 /**
+ * Tells whether the z coordinates of the document are a matrix over x and y: a
+ * matrix whose x and y axes are incremental. The point of the index (u, v) then
+ * lies at u times the increment of x and v times the increment of y, and
+ * x3pio_read_z_matrix() and x3pio_write_z_matrix() transfer the file.
+ * Otherwise, as for a point cloud, the points are transferred with
+ * x3pio_read_points() and x3pio_write_points(), which serve every file.
+ *
+ * @param[in] document The document.
+ * @return False for a document that is null.
+ */
+X3PIO_API bool x3pio_document_has_z_matrix(const x3pio_document *document);
+
+/**
  * Sets the dimensions to a matrix of `size_x` by `size_y` points in `size_z`
  * layers.
  *
@@ -270,7 +283,7 @@ X3PIO_API bool x3pio_document_has_validity(const x3pio_document *document);
  * layers. Only the z coordinates are stored, as `z_type`. A float type stores
  * the metres, with the z increment 1. An integer type needs an increment in
  * metres that fits the z coordinates, or X3PIO_AUTO_INCREMENT, which
- * x3pio_write_z() resolves, see x3pio_suggest_increment_for_range().
+ * x3pio_write_z_matrix() resolves, see x3pio_suggest_increment_for_range().
  *
  * @retval X3PIO_ERR_ARGUMENT `document` is null, or a number is invalid.
  */

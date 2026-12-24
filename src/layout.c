@@ -40,6 +40,32 @@ void x3pio_fields_init(x3pio_fields *fields)
     *fields = (x3pio_fields){0};
 }
 
+void x3pio_fields_interleaved(x3pio_fields *fields, x3pio_type type,
+                              void *points)
+{
+    const size_t size = x3pio_type_size(type);
+    unsigned char *at = points;
+    x3pio_field *axes[3] = {&fields->x, &fields->y, &fields->z};
+    for (size_t k = 0; k < 3; ++k)
+    {
+        *axes[k] = (x3pio_field){
+            at + k * size, x3pio_layout_strided(type, (ptrdiff_t)(3 * size))};
+    }
+}
+
+void x3pio_const_fields_interleaved(x3pio_const_fields *fields, x3pio_type type,
+                                    const void *points)
+{
+    const size_t size = x3pio_type_size(type);
+    const unsigned char *at = points;
+    x3pio_const_field *axes[3] = {&fields->x, &fields->y, &fields->z};
+    for (size_t k = 0; k < 3; ++k)
+    {
+        *axes[k] = (x3pio_const_field){
+            at + k * size, x3pio_layout_strided(type, (ptrdiff_t)(3 * size))};
+    }
+}
+
 void x3pio_const_fields_init(x3pio_const_fields *fields)
 {
     *fields = (x3pio_const_fields){0};

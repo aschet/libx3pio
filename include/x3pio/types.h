@@ -94,26 +94,6 @@ typedef enum x3pio_coordinate
     X3PIO_Z = 2
 } x3pio_coordinate;
 
-/**
- * The coordinate system in which a program takes or gives the points in metres,
- * with the stored values `s`, the increments `I`, the rotation `R` and the
- * offsets `O` of the coordinate transformation of the document.
- */
-typedef enum x3pio_coordinate_system
-{
-    /** The view coordinate system of the file: `I * s`. */
-    X3PIO_COORDINATES_VIEW = 0,
-    /**
-     * The view coordinates shifted by the offsets, without the rotation:
-     * `I * s + O`. The standard does not define this system. It is what the
-     * openGPS libraries gave, which did not apply the rotation. For a file
-     * without a rotation it is the global coordinate system.
-     */
-    X3PIO_COORDINATES_VIEW_OFFSET = 1,
-    /** The global coordinate system: `R * (I * s) + O`. */
-    X3PIO_COORDINATES_GLOBAL = 2
-} x3pio_coordinate_system;
-
 /** How the coordinates along an axis are given. */
 typedef enum x3pio_axis_type
 {
@@ -231,7 +211,7 @@ X3PIO_API void x3pio_compression_init(x3pio_compression *compression);
 /**
  * Value of the increment of the z axis of a document that requests the writer
  * to select the increment. It is for a file of integers, whose increment trades
- * range against resolution: x3pio_write_z() determines the smallest
+ * range against resolution: x3pio_write_z_matrix() determines the smallest
  * increment that fits the z coordinates. A file of floats stores the metres and
  * has the increment 1.
  */
@@ -248,10 +228,11 @@ typedef struct x3pio_axis
     /** How the coordinates are given. */
     x3pio_axis_type type;
     /**
-     * The type of the stored values: int16_t, int32_t, float or double. Not
+     * The data type of the stored values, the element DataType of the standard:
+     * int16_t, int32_t, float or double. Not
      * used by an incremental axis.
      */
-    x3pio_type storage;
+    x3pio_type data_type;
     /**
      * The step of an incremental axis, or the factor that turns the stored
      * values of an absolute axis into metres. Positive and finite, or

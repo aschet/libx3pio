@@ -22,8 +22,6 @@ typedef enum x3pio_points_mode
     X3PIO_MODE_DATA,
     /** Metres in the view coordinate system. */
     X3PIO_MODE_POINTS,
-    /** Metres in the view coordinate system shifted by the offsets. */
-    X3PIO_MODE_TRANSLATED,
     /** Metres in the global coordinate system. */
     X3PIO_MODE_GLOBAL
 } x3pio_points_mode;
@@ -33,11 +31,11 @@ typedef enum x3pio_points_mode
  *
  * The points `first` to `first + n - 1` of the file are converted. An absolute
  * axis takes its numbers from `raw` and gives NaN where the point is missing;
- * an incremental one gives the index of the point times its increment. The
- * rotation of the global system acts on a whole point, so a missing point is
- * NaN in all three coordinates there.
+ * an incremental one gives the index of the point times its increment.
+ * X3PIO_MODE_GLOBAL computes all three coordinates, bound or not, so it needs
+ * `raw` and `values` of all three.
  *
- * @param[in] document The document with the axes and the transformation.
+ * @param[in] document The document with the axes.
  * @param mode What the numbers turn into.
  * @param is_bound Whether a coordinate is wanted.
  * @param[in] raw The stored numbers of the coordinates that are wanted and
@@ -51,5 +49,15 @@ void x3pio_points_convert(const x3pio_document *document,
                           x3pio_points_mode mode, const bool is_bound[3],
                           double *const raw[3], const unsigned char *flags,
                           double *const values[3], size_t first, size_t n);
+
+/**
+ * x3pio_suggest_increment() for the z coordinates of a buffer minus `level`,
+ * which is what a file holds of z coordinates of the global system.
+ */
+x3pio_status x3pio_suggest_increment_below(x3pio_type type,
+                                           const x3pio_layout *layout,
+                                           const void *z, size_t rows,
+                                           size_t columns, double level,
+                                           double *increment);
 
 #endif /* X3PIO_SRC_POINTS_CONVERT_H */

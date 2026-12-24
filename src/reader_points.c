@@ -103,7 +103,7 @@ static x3pio_status decode(x3pio_reader *reader, size_t first, size_t n)
             if (d->axes[k].type == X3PIO_AXIS_ABSOLUTE)
             {
                 x3pio_decode_samples(
-                    d->axes[k].storage,
+                    d->axes[k].data_type,
                     reader->bytes
                         + x3pio_document_record_offset(d, (x3pio_coordinate)k),
                     record, reader->raw[k], n);
@@ -207,12 +207,6 @@ static x3pio_status check_fields(x3pio_reader *reader, const x3pio_fields *into,
     for (size_t i = 0; i < 4; ++i)
     {
         b->is_bound[i] = fields[i]->data != NULL;
-        if (m == X3PIO_MODE_GLOBAL && i < 3 && !b->is_bound[i])
-        {
-            return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
-                              "The rotation of the transformation couples the "
-                              "axes, so x, y and z have to be bound");
-        }
         if (!b->is_bound[i])
         {
             continue;
@@ -228,7 +222,7 @@ static x3pio_status check_fields(x3pio_reader *reader, const x3pio_fields *into,
                                   "be bound");
             }
             const bool type_ok = m == X3PIO_MODE_DATA
-                                     ? fields[i]->layout.type == axis->storage
+                                     ? fields[i]->layout.type == axis->data_type
                                      : metres_type(fields[i]->layout.type);
             if (!type_ok)
             {
@@ -427,26 +421,16 @@ x3pio_status x3pio_read_points(x3pio_reader *reader, const x3pio_fields *into,
     return read_rows(reader, into, points, X3PIO_MODE_POINTS);
 }
 
-x3pio_status x3pio_read_points_in(x3pio_reader *reader,
-                                  x3pio_coordinate_system system,
-                                  const x3pio_fields *into, size_t points)
+x3pio_status x3pio_read_global_points(x3pio_reader *reader,
+                                      const x3pio_fields *into, size_t points)
 {
-    switch (system)
-    {
-    case X3PIO_COORDINATES_VIEW:
-        return read_rows(reader, into, points, X3PIO_MODE_POINTS);
-    case X3PIO_COORDINATES_VIEW_OFFSET:
-        return read_rows(reader, into, points, X3PIO_MODE_TRANSLATED);
-    case X3PIO_COORDINATES_GLOBAL:
-        return read_rows(reader, into, points, X3PIO_MODE_GLOBAL);
-    }
-    return reader != NULL ? x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
-                                       "The coordinate system is not defined")
-                          : X3PIO_ERR_ARGUMENT;
+    return read_rows(reader, into, points, X3PIO_MODE_GLOBAL);
 }
 
-x3pio_status x3pio_read_z(x3pio_reader *reader, const x3pio_layout *layout,
-                          void *dst)
+/* Reads z of all points, in the system of the mode. */
+static x3pio_status read_matrix(x3pio_reader *reader,
+                                const x3pio_layout *layout, void *dst,
+                                x3pio_points_mode m)
 {
     if (reader == NULL || layout == NULL || dst == NULL)
     {
@@ -457,10 +441,35 @@ x3pio_status x3pio_read_z(x3pio_reader *reader, const x3pio_layout *layout,
         return x3pio_fail(&reader->message, X3PIO_ERR_STATE,
                           "Points were read already");
     }
+    if (reader->opened && !x3pio_document_has_z_matrix(reader->document))
+    {
+        return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
+                          "The file stores x or y, so z is no matrix over "
+                          "them: x3pio_read_points reads it");
+    }
+    if (reader->opened && m == X3PIO_MODE_GLOBAL
+        && x3pio_transformation_has_rotation(&reader->document->transformation))
+    {
+        return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
+                          "The transformation has a rotation, so z is no "
+                          "matrix in the global system: "
+                          "x3pio_read_global_points reads it");
+    }
     x3pio_fields into;
     x3pio_fields_init(&into);
     into.z = (x3pio_field){dst, *layout};
     return read_rows(reader, &into,
-                     x3pio_document_point_count(reader->document),
-                     X3PIO_MODE_POINTS);
+                     x3pio_document_point_count(reader->document), m);
+}
+
+x3pio_status x3pio_read_z_matrix(x3pio_reader *reader,
+                                 const x3pio_layout *layout, void *dst)
+{
+    return read_matrix(reader, layout, dst, X3PIO_MODE_POINTS);
+}
+
+x3pio_status x3pio_read_global_z_matrix(x3pio_reader *reader,
+                                        const x3pio_layout *layout, void *dst)
+{
+    return read_matrix(reader, layout, dst, X3PIO_MODE_GLOBAL);
 }

@@ -70,8 +70,8 @@ int main(int argc, char **argv)
             x3pio_document_axis(document, (x3pio_coordinate)k);
         if (axis.type == X3PIO_AXIS_ABSOLUTE)
         {
-            layouts[k] = *x3pio_layout_packed(axis.storage);
-            values[k] = malloc(CHUNK * x3pio_type_size(axis.storage));
+            layouts[k] = *x3pio_layout_packed(axis.data_type);
+            values[k] = malloc(CHUNK * x3pio_type_size(axis.data_type));
         }
     }
     unsigned char *mask = malloc(CHUNK);

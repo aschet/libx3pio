@@ -93,7 +93,8 @@ static void test_floats(void)
         CHECK(x3pio_document_has_validity(x3pio_reader_document(reader))
               == (storage == X3PIO_STORAGE_TEXT));
         double metres[COUNT];
-        CHECK_OK(x3pio_read_z(reader, packed(X3PIO_TYPE_DOUBLE), metres));
+        CHECK_OK(
+            x3pio_read_z_matrix(reader, packed(X3PIO_TYPE_DOUBLE), metres));
         for (size_t i = 0; i < COUNT; ++i)
         {
             CHECK(isnan(metres[i]) == is_hole(i));
@@ -146,7 +147,7 @@ static void test_integer_value_of_missing_points(void)
     x3pio_buffer bytes;
     x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
-    CHECK_OK(x3pio_write_z(writer, packed(X3PIO_TYPE_DOUBLE), heights));
+    CHECK_OK(x3pio_write_z_matrix(writer, packed(X3PIO_TYPE_DOUBLE), heights));
     CHECK_OK(x3pio_end_file(writer));
     x3pio_writer_free(writer);
 
@@ -241,7 +242,7 @@ static void test_integer_mask(void)
     /* In metres the points that were not measured are NaN. */
     reader = open_bytes(&bytes);
     float heights[COUNT];
-    CHECK_OK(x3pio_read_z(reader, packed(X3PIO_TYPE_FLOAT), heights));
+    CHECK_OK(x3pio_read_z_matrix(reader, packed(X3PIO_TYPE_FLOAT), heights));
     for (size_t i = 0; i < COUNT; ++i)
     {
         CHECK(isnan(heights[i]) == is_hole(i));

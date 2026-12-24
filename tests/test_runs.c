@@ -89,9 +89,8 @@ static x3pio_reader *open_bytes(const x3pio_buffer *bytes)
 /* Reads the points from the point `skip` on in metres, in parts or in one
  * call. */
 // NOLINTBEGIN(readability-non-const-parameter)
-static void read_metres(x3pio_reader *reader, x3pio_coordinate_system system,
-                        bool whole, size_t skip, double *x, double *y,
-                        double *z)
+static void read_metres(x3pio_reader *reader, bool whole, size_t skip,
+                        double *x, double *y, double *z)
 {
     const size_t count =
         x3pio_document_point_count(x3pio_reader_document(reader));
@@ -104,7 +103,7 @@ static void read_metres(x3pio_reader *reader, x3pio_coordinate_system system,
         into.x = (x3pio_field){x + (at - skip), *packed()};
         into.y = (x3pio_field){y + (at - skip), *packed()};
         into.z = (x3pio_field){z + (at - skip), *packed()};
-        CHECK_OK(x3pio_read_points_in(reader, system, &into, n));
+        CHECK_OK(x3pio_read_points(reader, &into, n));
         at += n;
     }
 }
@@ -127,7 +126,7 @@ static void read_raw(x3pio_reader *reader, bool whole, raw_points *raw)
     {
         const x3pio_axis axis = x3pio_document_axis(doc, (x3pio_coordinate)k);
         raw->size[k] = axis.type == X3PIO_AXIS_ABSOLUTE
-                           ? x3pio_type_size(axis.storage)
+                           ? x3pio_type_size(axis.data_type)
                            : 0;
         raw->data[k] = raw->size[k] != 0 ? malloc(count * raw->size[k]) : NULL;
     }
@@ -145,8 +144,9 @@ static void read_raw(x3pio_reader *reader, bool whole, raw_points *raw)
             {
                 const x3pio_axis axis =
                     x3pio_document_axis(doc, (x3pio_coordinate)c);
-                *fields[c] = (x3pio_field){raw->data[c] + at * raw->size[c],
-                                           *x3pio_layout_packed(axis.storage)};
+                *fields[c] =
+                    (x3pio_field){raw->data[c] + at * raw->size[c],
+                                  *x3pio_layout_packed(axis.data_type)};
             }
         }
         into.valid = (x3pio_field){raw->mask + at,
@@ -202,10 +202,8 @@ static void check_scenario(const scenario *s, x3pio_storage storage)
     write_scenario(s, storage, false, &many);
     x3pio_reader *a = open_bytes(&one);
     x3pio_reader *b = open_bytes(&many);
-    read_metres(a, X3PIO_COORDINATES_VIEW, true, 0, whole[0], whole[1],
-                whole[2]);
-    read_metres(b, X3PIO_COORDINATES_VIEW, true, 0, parts[0], parts[1],
-                parts[2]);
+    read_metres(a, true, 0, whole[0], whole[1], whole[2]);
+    read_metres(b, true, 0, parts[0], parts[1], parts[2]);
     for (size_t k = 0; k < 3; ++k)
     {
         CHECK(all_same(whole[k], parts[k], count));
@@ -213,16 +211,14 @@ static void check_scenario(const scenario *s, x3pio_storage storage)
     x3pio_reader_free(a);
     x3pio_reader_free(b);
 
-    const x3pio_coordinate_system systems[] = {X3PIO_COORDINATES_VIEW,
-                                               X3PIO_COORDINATES_VIEW_OFFSET,
-                                               X3PIO_COORDINATES_GLOBAL};
+    /* Three turns, so that the parts fall differently each time. */
     for (size_t sys = 0; sys < 3; ++sys)
     {
         /* Read in parts, the points are those of one call. */
         a = open_bytes(&one);
         b = open_bytes(&one);
-        read_metres(a, systems[sys], true, 0, whole[0], whole[1], whole[2]);
-        read_metres(b, systems[sys], false, 0, parts[0], parts[1], parts[2]);
+        read_metres(a, true, 0, whole[0], whole[1], whole[2]);
+        read_metres(b, false, 0, parts[0], parts[1], parts[2]);
         for (size_t k = 0; k < 3; ++k)
         {
             CHECK(all_same(whole[k], parts[k], count));
@@ -236,7 +232,7 @@ static void check_scenario(const scenario *s, x3pio_storage storage)
         CHECK_OK(x3pio_skip_points(a, 0));
         CHECK_OK(x3pio_skip_points(a, skipped));
         CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_skip_points(a, count));
-        read_metres(a, systems[sys], false, skipped, tail[0], tail[1], tail[2]);
+        read_metres(a, false, skipped, tail[0], tail[1], tail[2]);
         for (size_t k = 0; k < 3; ++k)
         {
             CHECK(all_same(whole[k] + skipped, tail[k], count - skipped));
@@ -262,9 +258,9 @@ static void check_scenario(const scenario *s, x3pio_storage storage)
                 {
                     const x3pio_axis axis =
                         x3pio_document_axis(doc, (x3pio_coordinate)c);
-                    *fields[c] =
-                        (x3pio_const_field){raw.data[c] + at * raw.size[c],
-                                            *x3pio_layout_packed(axis.storage)};
+                    *fields[c] = (x3pio_const_field){
+                        raw.data[c] + at * raw.size[c],
+                        *x3pio_layout_packed(axis.data_type)};
                 }
             }
             from.valid = (x3pio_const_field){
@@ -274,8 +270,7 @@ static void check_scenario(const scenario *s, x3pio_storage storage)
             out.x = (x3pio_field){decoded[0] + at, *packed()};
             out.y = (x3pio_field){decoded[1] + at, *packed()};
             out.z = (x3pio_field){decoded[2] + at, *packed()};
-            CHECK_OK(
-                x3pio_decode_points(doc, systems[sys], &from, at, n, &out));
+            CHECK_OK(x3pio_decode_points(doc, &from, at, n, &out));
             at += n;
         }
         for (size_t k = 0; k < 3; ++k)
@@ -397,6 +392,112 @@ static void test_rules(void)
     x3pio_buffer_free(&out);
 }
 
+static const scenario *scenario_named(const char *name)
+{
+    for (size_t i = 0; i < SCENARIO_COUNT; ++i)
+    {
+        if (strcmp(scenarios[i].name, name) == 0)
+        {
+            return &scenarios[i];
+        }
+    }
+    CHECK(false);
+    return &scenarios[0];
+}
+
+/* A z matrix is read as one; a file that stores x or y is read as points,
+ * also into an array of x, y, z. */
+static void test_z_matrix(void)
+{
+    const char *absolute[] = {"point cloud float", "surface with absolute axes",
+                              "profile with absolute axis double"};
+    for (size_t i = 0; i < sizeof absolute / sizeof absolute[0]; ++i)
+    {
+        const scenario *s = scenario_named(absolute[i]);
+        x3pio_buffer bytes;
+        x3pio_buffer_init(&bytes);
+        write_scenario(s, X3PIO_STORAGE_BINARY, true, &bytes);
+        x3pio_reader *reader = open_bytes(&bytes);
+        double *z = malloc(scenario_points(s) * sizeof *z);
+        CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                     x3pio_read_z_matrix(reader, packed(), z));
+        CHECK_STRING(x3pio_reader_error_message(reader),
+                     "The file stores x or y, so z is no matrix over "
+                     "them: x3pio_read_points reads it");
+        /* The mistake leaves the reader as it was. */
+        double *xyz = malloc(3 * scenario_points(s) * sizeof *xyz);
+        x3pio_fields into;
+        x3pio_fields_init(&into);
+        x3pio_fields_interleaved(&into, X3PIO_TYPE_DOUBLE, xyz);
+        CHECK_OK(x3pio_read_points(reader, &into, scenario_points(s)));
+        x3pio_reader_free(reader);
+
+        /* The same points as separate arrays. */
+        double *x = malloc(scenario_points(s) * sizeof *x);
+        double *y = malloc(scenario_points(s) * sizeof *y);
+        reader = open_bytes(&bytes);
+        read_metres(reader, true, 0, x, y, z);
+        x3pio_reader_free(reader);
+        bool equal = true;
+        for (size_t k = 0; k < scenario_points(s); ++k)
+        {
+            equal = equal && same(xyz[3 * k], x[k])
+                    && same(xyz[3 * k + 1], y[k]) && same(xyz[3 * k + 2], z[k]);
+        }
+        CHECK(equal);
+
+        /* The array of points is written as it is read. */
+        x3pio_document *doc = scenario_document(s, X3PIO_REVISION_AMD1);
+        x3pio_writer *writer = NULL;
+        CHECK_OK(x3pio_writer_create(&writer));
+        x3pio_buffer second;
+        x3pio_buffer_init(&second);
+        CHECK_OK(create_in_buffer(writer, doc, &second));
+        x3pio_const_fields from;
+        x3pio_const_fields_init(&from);
+        x3pio_const_fields_interleaved(&from, X3PIO_TYPE_DOUBLE, xyz);
+        if (s->feature == X3PIO_PROFILE)
+        {
+            /* A profile stores no y. */
+            from.y = (x3pio_const_field){NULL, *packed()};
+        }
+        CHECK_OK(x3pio_write_points(writer, &from, scenario_points(s)));
+        CHECK_OK(x3pio_end_file(writer));
+        x3pio_writer_free(writer);
+        x3pio_document_free(doc);
+        reader = open_bytes(&second);
+        double *again = malloc(3 * scenario_points(s) * sizeof *again);
+        x3pio_fields_interleaved(&into, X3PIO_TYPE_DOUBLE, again);
+        CHECK_OK(x3pio_read_points(reader, &into, scenario_points(s)));
+        x3pio_reader_free(reader);
+        equal = true;
+        for (size_t k = 0; k < 3 * scenario_points(s); ++k)
+        {
+            equal = equal && same(xyz[k], again[k]);
+        }
+        CHECK(equal);
+        free(again);
+        free(x);
+        free(y);
+        free(z);
+        free(xyz);
+        x3pio_buffer_free(&second);
+        x3pio_buffer_free(&bytes);
+    }
+
+    /* A file with incremental axes has a z matrix. */
+    const scenario *grid = scenario_named("surface double");
+    x3pio_buffer bytes;
+    x3pio_buffer_init(&bytes);
+    write_scenario(grid, X3PIO_STORAGE_BINARY, true, &bytes);
+    x3pio_reader *reader = open_bytes(&bytes);
+    double *z = malloc(scenario_points(grid) * sizeof *z);
+    CHECK_OK(x3pio_read_z_matrix(reader, packed(), z));
+    x3pio_reader_free(reader);
+    free(z);
+    x3pio_buffer_free(&bytes);
+}
+
 /* The bytes of the point data of a file that was just written. */
 static void point_bytes(const x3pio_buffer *file, archive *a)
 {
@@ -487,6 +588,7 @@ int main(void)
         check_scenario(&scenarios[i], X3PIO_STORAGE_TEXT);
     }
     test_rules();
+    test_z_matrix();
     test_quiet_nan();
     return finish_tests();
 }

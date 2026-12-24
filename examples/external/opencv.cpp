@@ -87,7 +87,7 @@ cv::Mat read_z(x3pio_reader *reader)
     cv::Mat heights(static_cast<int>(size.size_y),
                     static_cast<int>(size.size_x), CV_32F);
     const x3pio_layout layout = bottom_up(heights);
-    check(x3pio_read_z(reader, &layout, heights.ptr(heights.rows - 1)),
+    check(x3pio_read_z_matrix(reader, &layout, heights.ptr(heights.rows - 1)),
           x3pio_reader_error_message(reader));
     return heights;
 }
@@ -119,7 +119,8 @@ void write_z(const char *path, const x3pio_document *source,
     check(x3pio_create_file(writer.get(), path, document.get()),
           x3pio_writer_error_message(writer.get()));
     const x3pio_layout layout = bottom_up(heights);
-    check(x3pio_write_z(writer.get(), &layout, heights.ptr(heights.rows - 1)),
+    check(x3pio_write_z_matrix(writer.get(), &layout,
+                               heights.ptr(heights.rows - 1)),
           x3pio_writer_error_message(writer.get()));
     check(x3pio_end_file(writer.get()),
           x3pio_writer_error_message(writer.get()));
@@ -135,8 +136,9 @@ cv::Mat read_into_region(const char *path)
     cv::Mat canvas = cv::Mat::zeros(rows + 100, columns + 200, CV_32F);
     cv::Mat region = canvas(cv::Rect(100, 50, columns, rows));
     const x3pio_layout layout = bottom_up(region);
-    check(x3pio_read_z(reader.get(), &layout, region.ptr(region.rows - 1)),
-          x3pio_reader_error_message(reader.get()));
+    check(
+        x3pio_read_z_matrix(reader.get(), &layout, region.ptr(region.rows - 1)),
+        x3pio_reader_error_message(reader.get()));
     return canvas;
 }
 

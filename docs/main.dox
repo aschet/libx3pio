@@ -33,10 +33,11 @@
  * - A point cloud, which is a list of points, is read and written in any number
  *   of parts, so a program needs the memory of one part and not of the whole
  *   cloud.
- * - Access to the points as numbers in metres, in the coordinate system of the
- *   file or in the global one that its transformation gives, or as the values that
- *   the file stores, together with the mask of the points that were
- *   measured.
+ * - Access to surfaces as z matrices and to any file as points in metres of the
+ *   view coordinate system, or as the values that the file stores, together
+ *   with the mask of the points that were measured.
+ * - The transformation to the global coordinate system, and functions that
+ *   compose and apply transformations.
  * - Files and blocks of memory as sources, and files and memory as targets. A
  *   reader reads only the member of the zip file that a call needs.
  *   A path is UTF-8 on every platform; on Windows x3pio_open_wfile() and
@@ -125,23 +126,102 @@
  * x3pio_compression_init(). The program surface.py in `examples/python` writes
  * and reads a file with ctypes.
  *
- * @section layers Three Layers
+ * @section layers Surfaces, Points and Stored Values
  * The library offers the points on three levels, from which a program takes the
  * one that suits it:
- * - the values as the file stores them, with the functions x3pio_read_data()
- *   and x3pio_write_data(). A file stores the z coordinate of every point and
- *   x and y only if their axes are absolute or the file is a point cloud, so
- *   the fields that can be bound depend on the file;
- * - the conversion of such values to metres and back, which needs no reader
- *   and no writer: x3pio_decode_values() and x3pio_encode_values() convert one
- *   axis, with the mask of a file of integers, and x3pio_decode_points() turns
- *   what x3pio_read_data() delivered into the points in a coordinate system,
- *   also for the axes that the file does not store. A program keeps the stored
- *   numbers and has the points, although a file is read only once;
- * - the points in metres, with x3pio_read_points() and x3pio_write_points(),
- *   and the z coordinates of all points in x3pio_read_z() and
- *   x3pio_write_z(). They work for every feature type, and the program does
- *   not need to know what the file stores.
+ *
+ * - **A surface as a z matrix**, x3pio_read_z_matrix() and
+ *   x3pio_write_z_matrix(): for a file whose x and y axes are incremental,
+ *   x3pio_document_has_z_matrix() tells. The z coordinate is a function of the
+ *   position in the matrix, and x and y are the index times the increment. It
+ *   is what roughness and form parameters, filters, levelling, image displays
+ *   and image libraries work on.
+ * - **Points**, x3pio_read_points() and x3pio_write_points(): for every file,
+ *   also point clouds and files that store x and y. A grid with incremental
+ *   axes gives its x and y too. It is what a viewer of 3-d data, a mesh or
+ *   point cloud library or a comparison with a model works on.
+ * - **Stored values**, x3pio_read_data() and x3pio_write_data(): the numbers as
+ *   the file has them, with the mask, for a converter or an editor that must
+ *   not round. x3pio_decode_points() turns them into points, and
+ *   x3pio_decode_values() and x3pio_encode_values() convert one axis.
+ *
+ * They are in the view coordinate system. The first two have variants with
+ * `global` in their name, see @ref coordinates.
+ *
+ * @section coordinates Coordinate Systems
+ * The standard has two coordinate systems. The **view** system is the one in
+ * which the points of a file are stored; an instrument measures in it, often z
+ * at predefined x and y. The **global** system is the one in which the position
+ * and orientation of the measured data are defined, for example that of a part.
+ * A file holds one transformation, the pose of the view in the global system:
+ * `global = R * view + O`, a rotation about the origin of the view and then a
+ * shift.
+ *
+ * Three rules follow for a program:
+ *
+ * -# **A file holds view coordinates.** No function changes them when it saves
+ *    or applies the transformation unasked. A program evaluates a surface in the
+ *    view system, where it is a function of x and y.
+ * -# **The transformation is a property of the data set.** A program keeps it
+ *    beside the data, sets it before it creates a file and writes it unchanged
+ *    when it saves.
+ * -# **A function with `global` in its name applies it on the way.** The
+ *    program works in the global system, the file still holds view coordinates.
+ *
+ * | What the program has | Write | Read |
+ * | --- | --- | --- |
+ * | Matrix from an instrument, view | x3pio_write_z_matrix() | x3pio_read_z_matrix() |
+ * | Matrix of heights on the part, no rotation | x3pio_write_global_z_matrix() | x3pio_read_global_z_matrix() |
+ * | Points in the sensor system | x3pio_write_points() | x3pio_read_points() |
+ * | Points in part or machine coordinates | x3pio_write_global_points() | x3pio_read_global_points() |
+ *
+ * For points that are placed otherwise, x3pio_transformation_apply() takes
+ * buffers, x3pio_transformation_to_global() a single point, and
+ * x3pio_transformation_to_matrix() gives the matrix that a 3-d renderer takes
+ * as the model matrix, so it needs no converted points at all.
+ *
+ * What the usual steps of a measurement program do with the two:
+ *
+ * | Step | Data | Transformation |
+ * | --- | --- | --- |
+ * | Measure | view, from the sensor | pose of the sensor, known beforehand |
+ * | Filter, level, evaluate | view; z may change | unchanged |
+ * | Align to a part or a model | unchanged | x3pio_document_transform() |
+ * | Cut out a region | the region | compose with the shift of its first point |
+ * | Show or compare | view, placed for the purpose | unchanged |
+ *
+ * The pose of a sensor on a machine is often a chain, such as sensor to machine
+ * and machine to part; x3pio_transformation_compose() joins it, and
+ * x3pio_transformation_invert() turns an alignment that a controller states
+ * from the machine to the part into the direction of the standard. A rotation
+ * comes from an axis and an angle, a frame from an origin, a direction of x and
+ * a vector in the xy plane, and from a matrix or a quaternion.
+ *
+ * **The offset.** The standard recommends an offset that centres the stored
+ * points on the origin: points far from it lose resolution in a type of float,
+ * and an integer type has a range of its increment.
+ * x3pio_transformation_center() sets it to the middle of the box around the
+ * points of the global system before the file is created. It need not be exact:
+ * a program that writes while it measures takes the centre of its measuring
+ * range. With z alone bound only the offset of z is set, which centres the
+ * heights of a matrix for x3pio_write_global_z_matrix().
+ *
+ * Under a rotation the points of a grid are no matrix in the global system, so
+ * the functions of the global z matrix refuse it, and the points are read with
+ * x3pio_read_global_points(). A grid with incremental axes has its x and y from
+ * the index, so global points that are not on the grid belong in a file with
+ * absolute axes or in a point cloud. A program that has only global points and
+ * no pose of a sensor, such as those of a coordinate measuring machine, leaves
+ * the rotation at the identity.
+ *
+ * The origin of a matrix with incremental axes is its first point. A region
+ * that begins at the point (u0, v0) therefore has the transformation composed
+ * with a shift by `(u0 * step of x, v0 * step of y, 0)`, see `coordinates.c`.
+ *
+ * A file has room for one transformation. A program that knows two, the pose of
+ * a measurement on a specimen and the pose of the specimen on a stage, a robot
+ * or a machine, stores the first and keeps the second in a file of a vendor, so
+ * that all measurements of the specimen share the global system.
  *
  * @section points_access Lists, Matrices and Layers
  * A point cloud is a list of points. A profile or a surface is a matrix of
@@ -162,88 +242,6 @@
  *   which reads the data and checks it, but delivers nothing.
  * - Points that were not measured: a matrix marks them, as a mask or by NaN; a
  *   point cloud holds no such point.
- *
- * @section transformations Coordinate Systems and Transformations
- * A file stores its points in the view coordinate system, in which the
- * instrument measured them. The transformation of the file, a rotation and an
- * offset, is the pose of that system in the global coordinate system, which is
- * the one the data set belongs to: the coordinate system of the part, of the
- * machine, or of a model.
- *
- * The view system is the one of the instrument, and many instruments measure the
- * z coordinates of the points at predefined x and y positions in it. That is
- * what incremental x and y axes store: nominal positions on a grid, and a
- * measurement only in z. A procedure that measures x and y as well, such as a
- * scan on a coordinate measuring machine or the probing of single points,
- * stores them with absolute axes or as a point cloud.
- *
- * Direction matters. The transformation takes view coordinates to global ones:
- * `global = R * view + O`. Measurement programs often state an alignment the
- * other way round, as the transformation of the machine system to the system of
- * the part. x3pio_transformation_invert() converts between the two.
- *
- * A measurement on a coordinate measuring machine sets its coordinate systems
- * before the first point. The same order suits the library:
- * -# The pose of the sensor in the machine and the alignment of the part in the
- *    machine are known from the program. x3pio_transformation_compose() chains
- *    them to the pose of the view in the part system; a rotation about an axis
- *    is x3pio_transformation_from_axis_angle(), in radians, degrees or
- *    gradians, the frame that is defined by an
- *    origin, a direction of x and a vector in the xy plane is
- *    x3pio_transformation_from_frame(), and x3pio_transformation_from_matrix()
- *    takes a homogeneous matrix. The Euler angles of a controller are a
- *    composition of rotations about axes in the order and the sense that the
- *    controller defines.
- * -# The transformation is set in the document before the file is created.
- * -# The measured points arrive in the coordinate system of the part and
- *    x3pio_write_points_in() with X3PIO_COORDINATES_GLOBAL stores them in the
- *    view system, by the inverse of the transformation, in the type of the
- *    file. A grid stores the z coordinate of every point; x and y of incremental
- *    axes follow from the index, so deviations of the points from them are
- *    not stored.
- * -# A later alignment moves the points in the global system and leaves the
- *    stored numbers as they are: x3pio_document_transform() composes the
- *    correction with the transformation, and x3pio_read_data() with
- *    x3pio_write_data() copy the points without conversion or rounding, see
- *    `align.c`.
- *
- * The standard defines the global coordinate system as the one in which the
- * position and orientation of the original point cloud is defined. A file has
- * room for one transformation. A program that knows two, such as the pose of a
- * measurement on the specimen and the pose of the specimen in the world of a
- * stage, a robot or a machine, chooses: the first as the transformation and the
- * second in a file of a vendor, so that every measurement of the specimen
- * shares the global system; or the composition of the two with
- * x3pio_transformation_compose(), which makes the world the global system. A
- * pose of a point cloud format or a robot, a translation and a quaternion, is
- * x3pio_transformation_from_quaternion().
- *
- * Moving the points by a registration and expressing them in another system by a
- * new alignment are the same composition, which x3pio_document_transform()
- * does: only what the transformation means differs, and the stored numbers stay.
- *
- * Software for height maps keeps the points in the view system, where they are a
- * function z of x and y, and changes z to level them. Software for 3-d data
- * keeps a pose. The transformation connects the two: x3pio_read_z() gives the
- * height map of the view system, which is what a tool for a surface wants, and
- * x3pio_read_points_in() with X3PIO_COORDINATES_GLOBAL the points of the 3-d
- * data, which for a file with a rotation are no longer a height map of x and y.
- *
- * A program that exports data keeps the stored coordinates in the view system
- * and states the offset and the rotation in the transformation. It does not
- * apply them to the numbers: a grid with incremental axes stores the z
- * coordinate of every point and nothing else, whereas coordinates that were
- * rotated onto a grid that is not aligned with the axes need absolute x, y and
- * z, three times the numbers.
- *
- * The standard recommends the offset to be chosen so that the stored points are
- * centred on the origin. A file of floats resolves about 60 nm at half a metre
- * from the origin, and a file of integers has a range of its increment, so
- * coordinates of a machine, which lie far from the origin, are stored well
- * with a transformation that moves the origin to the part. Reading is in the view
- * system, the global one, or the view system shifted by the offset, which is
- * what the libraries of the openGPS project returned: they ignored the
- * rotation.
  */
 
 /**
@@ -274,15 +272,11 @@
  * axis is incremental (`I`) or absolute (`A`). An incremental axis has no
  * stored values: its coordinate is the index of the point times the increment.
  * The values of an absolute axis are stored, as int16, int32, float or double,
- * and a value times the increment of the axis is a length in metres. Offset
- * and rotation do not change the values of the file, they place the points in
- * the coordinate system of the machine:
- * `global = R * (I * stored) + O`. x3pio_read_points() returns the points in
- * the coordinate system of the file, and x3pio_read_points_in() in the
- * global one, with the transformation applied in double precision before the
- * coordinates are stored in the buffers of the program;
- * x3pio_write_points_in() does the reverse. The transformation itself is
- * x3pio_document_transformation().
+ * and a value times the increment of the axis is a length in metres in the view
+ * coordinate system. Offset and rotation do not change the values of the file:
+ * `global = R * (I * stored) + O`, see @ref coordinates. The offset is the
+ * element `Offset` of each axis and the rotation the element `Rotation`,
+ * together x3pio_document_transformation().
  *
  * @section format_missing Missing Points
  * A floating-point value that is NaN marks a point that was not measured. An

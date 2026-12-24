@@ -17,9 +17,12 @@ void x3pio_points_convert(const x3pio_document *d, x3pio_points_mode mode,
                           const unsigned char *flags, double *const values[3],
                           size_t first, size_t n)
 {
+    /* A rotation mixes the coordinates, so the global system needs all three,
+     * whichever of them the program takes. */
+    const bool global = mode == X3PIO_MODE_GLOBAL;
     for (size_t k = 0; k < 3; ++k)
     {
-        if (!is_bound[k])
+        if (!is_bound[k] && !global)
         {
             continue;
         }
@@ -50,33 +53,12 @@ void x3pio_points_convert(const x3pio_document *d, x3pio_points_mode mode,
             }
         }
     }
-    if (mode == X3PIO_MODE_TRANSLATED)
+    for (size_t i = 0; global && i < n; ++i)
     {
-        for (size_t k = 0; k < 3; ++k)
-        {
-            for (size_t i = 0; is_bound[k] && i < n; ++i)
-            {
-                values[k][i] += d->transformation.offset[k];
-            }
-        }
-    }
-    if (mode == X3PIO_MODE_GLOBAL)
-    {
-        /* The transformation acts on a whole point, and a point that was not
-         * measured has no place. */
-        for (size_t i = 0; i < n; ++i)
-        {
-            const double view[3] = {values[0][i], values[1][i], values[2][i]};
-            double global[3] = {NAN, NAN, NAN};
-            if (flags[i] != 0)
-            {
-                x3pio_transformation_to_global(&d->transformation, view,
-                                               global);
-            }
-            for (size_t k = 0; k < 3; ++k)
-            {
-                values[k][i] = global[k];
-            }
-        }
+        double point[3] = {values[0][i], values[1][i], values[2][i]};
+        x3pio_transformation_to_global(&d->transformation, point, point);
+        values[0][i] = point[0];
+        values[1][i] = point[1];
+        values[2][i] = point[2];
     }
 }

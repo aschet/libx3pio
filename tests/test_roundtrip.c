@@ -143,7 +143,7 @@ static void check_scenario(const scenario *s, x3pio_revision revision,
               == !scenario_stores_x(s));
         CHECK((x3pio_document_axis(doc, X3PIO_Y).type == X3PIO_AXIS_INCREMENTAL)
               == !scenario_stores_y(s));
-        CHECK(x3pio_document_axis(doc, X3PIO_Z).storage == s->type);
+        CHECK(x3pio_document_axis(doc, X3PIO_Z).data_type == s->type);
         CHECK(x3pio_document_has_metadata(doc));
         CHECK_STRING(x3pio_document_model(doc), s->name);
         CHECK(x3pio_document_has_validity(doc)
@@ -416,8 +416,8 @@ static void test_image_layouts(void)
 
     /* A depth image of floats: the heights of the matrix as they are. */
     float *image = malloc(count * sizeof *image);
-    CHECK_OK(
-        x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), image));
+    CHECK_OK(x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT),
+                                 image));
     for (size_t i = 0; i < count; ++i)
     {
         if (scenario_is_missing(s, i))
@@ -443,7 +443,7 @@ static void test_image_layouts(void)
     CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
     x3pio_layout layout = {X3PIO_TYPE_FLOAT, 0,
                            (ptrdiff_t)(pitch * sizeof(float))};
-    CHECK_OK(x3pio_read_z(reader, &layout, padded));
+    CHECK_OK(x3pio_read_z_matrix(reader, &layout, padded));
     for (size_t r = 0; r < rows; ++r)
     {
         for (size_t col = 0; col < columns; ++col)
@@ -463,7 +463,8 @@ static void test_image_layouts(void)
     CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
     layout = (x3pio_layout){X3PIO_TYPE_FLOAT, 0,
                             -(ptrdiff_t)(columns * sizeof(float))};
-    CHECK_OK(x3pio_read_z(reader, &layout, flipped + (rows - 1) * columns));
+    CHECK_OK(
+        x3pio_read_z_matrix(reader, &layout, flipped + (rows - 1) * columns));
     for (size_t r = 0; r < rows; ++r)
     {
         for (size_t col = 0; col < columns; ++col)
@@ -480,7 +481,7 @@ static void test_image_layouts(void)
     CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
     layout = (x3pio_layout){X3PIO_TYPE_FLOAT, (ptrdiff_t)(rows * sizeof(float)),
                             (ptrdiff_t)sizeof(float)};
-    CHECK_OK(x3pio_read_z(reader, &layout, transposed));
+    CHECK_OK(x3pio_read_z_matrix(reader, &layout, transposed));
     for (size_t r = 0; r < rows; ++r)
     {
         for (size_t col = 0; col < columns; ++col)
@@ -524,12 +525,12 @@ static void test_image_layouts(void)
     layout.type = X3PIO_TYPE_FLOAT;
     layout.element_stride = 0;
     /* The reader works after these mistakes. */
-    CHECK_OK(
-        x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), image));
+    CHECK_OK(x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT),
+                                 image));
     /* The rows of a file are read once: a second read has nothing left. */
-    CHECK_STATUS(
-        X3PIO_ERR_STATE,
-        x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), image));
+    CHECK_STATUS(X3PIO_ERR_STATE,
+                 x3pio_read_z_matrix(
+                     reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), image));
     into.z = (x3pio_field){image, {X3PIO_TYPE_FLOAT, 0, 0}};
     CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_read_points(reader, &into, columns));
     CHECK_OK(x3pio_read_points(reader, &into, 0));
@@ -734,8 +735,8 @@ static void test_layers(void)
     CHECK_OK(x3pio_reader_create(&reader));
     CHECK_OK(x3pio_open_memory(reader, bytes.data, bytes.size));
     float *stack = malloc(count * sizeof *stack);
-    CHECK_OK(
-        x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), stack));
+    CHECK_OK(x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT),
+                                 stack));
     for (size_t l = 0; l < 3; ++l)
     {
         for (size_t i = 0; i < layer_points; ++i)
@@ -773,7 +774,8 @@ static void test_layers(void)
     CHECK_OK(x3pio_reader_create(&reader));
     CHECK_OK(x3pio_open_memory(reader, second.data, second.size));
     float *back = malloc(count * sizeof *back);
-    CHECK_OK(x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), back));
+    CHECK_OK(x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT),
+                                 back));
     for (size_t i = 0; i < count; ++i)
     {
         CHECK_SAME(back[i], stack[i]);
@@ -807,8 +809,8 @@ static void test_pieces(void)
     x3pio_reader *reader =
         open_scenario(s, X3PIO_REVISION_AMD1, X3PIO_STORAGE_BINARY, &bytes);
     double *whole = malloc(count * sizeof *whole);
-    CHECK_OK(
-        x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), whole));
+    CHECK_OK(x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
+                                 whole));
     x3pio_reader_free(reader);
 
     const size_t chunks[] = {1, 2, 3, 7, 64, 299, 300, 1000};
@@ -937,8 +939,8 @@ static void test_heights_and_automatic_increment(void)
                          x3pio_write_points(writer, &wrong, rows * columns));
             CHECK(strstr(x3pio_writer_error_message(writer), "increment")
                   != NULL);
-            CHECK_OK(x3pio_write_z(writer,
-                                   x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
+            CHECK_OK(x3pio_write_z_matrix(
+                writer, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
             CHECK_OK(x3pio_end_file(writer));
 
             x3pio_reader *reader = NULL;
@@ -951,7 +953,7 @@ static void test_heights_and_automatic_increment(void)
                 x3pio_suggest_increment_for_range(stored, -highest, highest);
             CHECK_NEAR(increment, want, want * 1e-12);
             CHECK(x3pio_document_axis(x3pio_reader_document(reader), X3PIO_Z)
-                      .storage
+                      .data_type
                   == stored);
             double *back = read_heights_of(reader);
             for (size_t i = 0; i < count; ++i)
@@ -997,9 +999,9 @@ static void test_heights_and_automatic_increment(void)
     x3pio_buffer bytes;
     x3pio_buffer_init(&bytes);
     CHECK_OK(create_in_buffer(writer, doc, &bytes));
-    CHECK_STATUS(
-        X3PIO_ERR_ARGUMENT,
-        x3pio_write_z(writer, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_write_z_matrix(
+                     writer, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
     CHECK(strstr(x3pio_writer_error_message(writer), "stores x and y") != NULL);
     x3pio_writer_free(writer);
     x3pio_document_free(doc);

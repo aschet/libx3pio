@@ -29,7 +29,7 @@ int main(int argc, char **argv)
     }
     const x3pio_document *document = x3pio_reader_document(reader);
     const x3pio_axis z_axis = x3pio_document_axis(document, X3PIO_Z);
-    if (z_axis.storage != X3PIO_TYPE_INT16)
+    if (z_axis.data_type != X3PIO_TYPE_INT16)
     {
         fprintf(stderr, "the file does not store int16_t\n");
         x3pio_reader_free(reader);

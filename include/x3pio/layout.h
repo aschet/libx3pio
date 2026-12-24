@@ -181,6 +181,31 @@ X3PIO_API void x3pio_fields_init(x3pio_fields *fields);
 X3PIO_API void x3pio_const_fields_init(x3pio_const_fields *fields);
 
 /**
+ * Binds x, y and z to an array of points that follow each other, each with its
+ * three coordinates of `type` one behind the other: n points of x, y, z, the
+ * array of n times 3 numbers that linear algebra and image libraries hold. The
+ * other fields, such as `valid`, are left as they are.
+ *
+ * @param[in,out] fields The fields.
+ * @param type The type of the coordinates.
+ * @param[out] points The array of points.
+ */
+X3PIO_API void x3pio_fields_interleaved(x3pio_fields *fields, x3pio_type type,
+                                        void *points);
+
+/**
+ * Binds x, y and z to an array of points for a write, the counterpart of
+ * x3pio_fields_interleaved().
+ *
+ * @param[in,out] fields The fields.
+ * @param type The type of the coordinates.
+ * @param[in] points The array of points.
+ */
+X3PIO_API void x3pio_const_fields_interleaved(x3pio_const_fields *fields,
+                                              x3pio_type type,
+                                              const void *points);
+
+/**
  * Packs a mask of one byte for each point into the bits that a file holds: the
  * point j is bit j % 8 of byte j / 8, with the least significant bit first, and
  * 1 for a measured point. The bits behind the last point are 0.

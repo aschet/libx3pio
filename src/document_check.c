@@ -78,8 +78,8 @@ static bool increment_valid(const x3pio_axis *axis, bool may_be_auto)
         return true;
     }
     return may_be_auto && axis->increment == X3PIO_AUTO_INCREMENT
-           && (axis->storage == X3PIO_TYPE_INT16
-               || axis->storage == X3PIO_TYPE_INT32);
+           && (axis->data_type == X3PIO_TYPE_INT16
+               || axis->data_type == X3PIO_TYPE_INT32);
 }
 
 bool x3pio_axis_valid(const x3pio_axis *axis, bool may_be_auto)
@@ -88,7 +88,7 @@ bool x3pio_axis_valid(const x3pio_axis *axis, bool may_be_auto)
             || axis->type == X3PIO_AXIS_ABSOLUTE)
            && increment_valid(axis, may_be_auto)
            && (axis->type == X3PIO_AXIS_INCREMENTAL
-               || x3pio_type_is_stored(axis->storage));
+               || x3pio_type_is_stored(axis->data_type));
 }
 
 x3pio_status x3pio_document_validate(const x3pio_document *d,

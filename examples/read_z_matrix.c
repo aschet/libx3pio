@@ -40,7 +40,8 @@ int main(int argc, char **argv)
         x3pio_reader_free(reader);
         return EXIT_FAILURE;
     }
-    status = x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z);
+    status =
+        x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z);
     if (status != X3PIO_OK)
     {
         fprintf(stderr, "%s\n", x3pio_reader_error_message(reader));

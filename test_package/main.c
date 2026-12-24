@@ -53,8 +53,8 @@ int main(void)
     {
         failed |= check(x3pio_create_file(writer, path, document), "create");
         failed |=
-            check(x3pio_write_z(writer, x3pio_layout_packed(X3PIO_TYPE_FLOAT),
-                                heights),
+            check(x3pio_write_z_matrix(
+                      writer, x3pio_layout_packed(X3PIO_TYPE_FLOAT), heights),
                   "write");
         failed |= check(x3pio_end_file(writer), "end");
     }
@@ -67,9 +67,10 @@ int main(void)
     if (reader_status == X3PIO_OK)
     {
         failed |= check(x3pio_open_file(reader, path), "open");
-        failed |= check(
-            x3pio_read_z(reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), read),
-            "read");
+        failed |=
+            check(x3pio_read_z_matrix(
+                      reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), read),
+                  "read");
     }
     x3pio_reader_free(reader);
     remove(path);
