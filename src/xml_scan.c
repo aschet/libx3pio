@@ -12,7 +12,6 @@
 
 #include "allocate.h"
 #include "text.h"
-#include "timestamp.h"
 #include "xml_state.h"
 #include <limits.h>
 #include <math.h>
@@ -214,7 +213,7 @@ void XMLCALL x3pio_xml_on_start(void *user, const XML_Char *name,
         s->stack[s->depth] = found.element;
     }
     ++s->depth;
-    if (found.leaf >= 0)
+    if (found.leaf >= 0 && (s->description != NULL || found.leaf == L_DATUM))
     {
         s->collecting = found.leaf;
         s->collecting_depth = s->depth;
@@ -231,90 +230,105 @@ void XMLCALL x3pio_xml_on_characters(void *user, const XML_Char *data,
     {
         return;
     }
-    if (s->text_total + (size_t)length > MAX_TEXT_TOTAL)
+    const bool in_datum = s->collecting == L_DATUM;
+    if (in_datum ? s->text.size + (size_t)length > MAX_DATUM_TEXT
+                 : s->text_total + (size_t)length > MAX_TEXT_TOTAL)
     {
         x3pio_xml_fail(s, X3PIO_ERR_FORMAT,
                        "main.xml holds too much text in one place");
         return;
     }
-    s->text_total += (size_t)length;
+    s->text_total += in_datum ? 0 : (size_t)length;
     if (!x3pio_buffer_append(&s->text, data, (size_t)length))
     {
         x3pio_xml_fail_memory(s);
     }
 }
 
-/* Parses the numbers of a Datum and appends them. */
-static void take_datum(state *s)
+/* Adds a Datum to what is known of all of them. */
+static void summarize(state *s, const datum *d)
 {
-    if (s->datum_count == s->counts_capacity)
+    datum_summary *sum = &s->summary;
+    if (d->fields != 0 && sum->fields != 0 && d->fields != sum->fields)
     {
-        size_t capacity =
-            s->counts_capacity != 0 ? s->counts_capacity * 2 : 1024;
-        unsigned char *grown = x3pio_allocate(capacity);
+        x3pio_xml_fail(s, X3PIO_ERR_FORMAT,
+                       "The Datum elements differ in their number of numbers");
+        return;
+    }
+    if (d->fields != 0)
+    {
+        sum->fields = d->fields;
+    }
+    for (size_t k = 0; k < d->fields; ++k)
+    {
+        const double value = d->values[k];
+        sum->lowest[k] = value < sum->lowest[k] ? value : sum->lowest[k];
+        sum->highest[k] = value > sum->highest[k] ? value : sum->highest[k];
+        sum->fraction[k] = sum->fraction[k] || value != floor(value);
+    }
+    ++sum->count;
+}
+
+/* Keeps a Datum until it is taken. */
+static void enqueue(state *s, const datum *d)
+{
+    if (s->queue_count == s->queue_capacity)
+    {
+        const size_t capacity =
+            s->queue_capacity != 0 ? s->queue_capacity * 2 : 1024;
+        datum *grown = x3pio_allocate_array(capacity, sizeof *grown);
         if (grown == NULL)
         {
             x3pio_xml_fail_memory(s);
             return;
         }
-        if (s->datum_count > 0)
+        if (s->queue_count > 0)
         {
-            memcpy(grown, s->counts, s->datum_count);
+            memcpy(grown, s->queue, s->queue_count * sizeof *grown);
         }
-        free(s->counts);
-        s->counts = grown;
-        s->counts_capacity = capacity;
+        free(s->queue);
+        s->queue = grown;
+        s->queue_capacity = capacity;
     }
+    s->queue[s->queue_count++] = *d;
+}
+
+/* Parses the numbers of a Datum. */
+static void take_datum(state *s)
+{
     const char *text = (const char *)s->text.data;
     size_t size = s->text.size;
     x3pio_trim(&text, &size);
-    size_t fields = 0;
-    if (size > 0)
+    datum d = {{0.0, 0.0, 0.0}, 0};
+    while (size > 0)
     {
-        for (;;)
+        const char *semicolon = memchr(text, ';', size);
+        const size_t length =
+            semicolon != NULL ? (size_t)(semicolon - text) : size;
+        if (d.fields >= 3
+            || !x3pio_parse_number(&s->point, text, length,
+                                   &d.values[d.fields]))
         {
-            const char *semicolon = memchr(text, ';', size);
-            const size_t length =
-                semicolon != NULL ? (size_t)(semicolon - text) : size;
-            double value = 0.0;
-            if (fields >= 3
-                || !x3pio_parse_number(&s->point, text, length, &value))
-            {
-                x3pio_fail(s->message, X3PIO_ERR_FORMAT,
+            x3pio_xml_fail(s, X3PIO_ERR_FORMAT,
                            "A Datum is not a list of at most three numbers");
-                s->status = X3PIO_ERR_FORMAT;
-                XML_StopParser(s->parser, XML_FALSE);
-                return;
-            }
-            if (s->value_count == s->value_capacity)
-            {
-                const size_t capacity =
-                    s->value_capacity != 0 ? s->value_capacity * 2 : 4096;
-                double *grown = x3pio_allocate_array(capacity, sizeof *grown);
-                if (grown == NULL)
-                {
-                    x3pio_xml_fail_memory(s);
-                    return;
-                }
-                if (s->value_count > 0)
-                {
-                    memcpy(grown, s->values, s->value_count * sizeof *grown);
-                }
-                free(s->values);
-                s->values = grown;
-                s->value_capacity = capacity;
-            }
-            s->values[s->value_count++] = value;
-            ++fields;
-            if (semicolon == NULL)
-            {
-                break;
-            }
-            size -= length + 1;
-            text += length + 1;
+            return;
         }
+        ++d.fields;
+        if (semicolon == NULL)
+        {
+            break;
+        }
+        size -= length + 1;
+        text += length + 1;
     }
-    s->counts[s->datum_count++] = (unsigned char)fields;
+    if (s->description != NULL)
+    {
+        summarize(s, &d);
+    }
+    else
+    {
+        enqueue(s, &d);
+    }
 }
 
 void XMLCALL x3pio_xml_on_end(void *user, const XML_Char *name)
@@ -334,7 +348,8 @@ void XMLCALL x3pio_xml_on_end(void *user, const XML_Char *name)
             const char *text = (const char *)s->text.data;
             size_t size = s->text.size;
             x3pio_trim(&text, &size);
-            if (size > 0 && !x3pio_document_add_vendor(s->document, text, size))
+            if (size > 0
+                && !x3pio_description_add_vendor(s->description, text, size))
             {
                 x3pio_xml_fail_memory(s);
             }

@@ -150,9 +150,8 @@ x3pio_status x3pio_zip_writer_begin(x3pio_zip_writer *writer, const char *name,
     mz_zip_file info;
     memset(&info, 0, sizeof info);
     info.version_madeby = MZ_VERSION_MADEBY;
-    info.compression_method = compression->method == X3PIO_COMPRESS_STORE
-                                  ? MZ_COMPRESS_METHOD_STORE
-                                  : MZ_COMPRESS_METHOD_DEFLATE;
+    info.compression_method = compression->store ? MZ_COMPRESS_METHOD_STORE
+                                                 : MZ_COMPRESS_METHOD_DEFLATE;
     info.flag = MZ_ZIP_FLAG_UTF8;
     /* Deflate can make high-entropy data larger, by far less than the margin.
      */

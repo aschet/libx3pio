@@ -27,17 +27,18 @@
  * - Profiles, surfaces with layers and point clouds; axes that are incremental
  *   or absolute; the data types int16, int32, float and double;
  *   vendor-specific files.
- * - Application-side buffers with arbitrary strides: a reader writes into, and
- *   a writer reads from, the memory of the program, also members of structures
- *   and columns of matrices.
- * - A point cloud, which is a list of points, is read and written in any number
- *   of parts, so a program needs the memory of one part and not of the whole
- *   cloud.
- * - Access to surfaces as z matrices and to any file as points in metres of the
- *   view coordinate system, or as the values that the file stores, together
- *   with the mask of the points that were measured.
- * - The transformation to the global coordinate system, and functions that
- *   compose and apply transformations.
+ * - Numbers in the buffers of the program, of any stride: a reader writes into,
+ *   and a writer reads from, packed arrays, members of structures, columns of
+ *   matrices and images, without a copy in between.
+ * - One call reads any file, x3pio_read(), and one writes any file,
+ *   x3pio_write(), as the numbers that the file stores, as metres in the view
+ *   coordinate system or as metres in the global one.
+ * - Regions of a matrix, and lists that are written in any number of parts.
+ *   Binary and text files are streamed, so a program needs no memory for all
+ *   points.
+ * - The description of a file is a plain structure, checked when a file is
+ *   opened or created, and the transformation to the global coordinate system
+ *   comes with functions that build, compose and invert transformations.
  * - Files and blocks of memory as sources, and files and memory as targets. A
  *   reader reads only the member of the zip file that a call needs.
  *   A path is UTF-8 on every platform; on Windows x3pio_open_wfile() and
@@ -49,12 +50,14 @@
  *
  * @section limitations Limitations
  * - A handle must not be shared between threads.
- * - Points can be read only once and in the order of the file; a writer takes
- *   them in the same order.
- * - The number of points must be known before the first one is written, since
- *   the document is part of the file.
- * - After a failure while the points are read or written, the handle refuses
- *   further calls.
+ * - The data of a file is compressed. Regions may be read in any order, but a
+ *   region that begins before the end of the previous one is found by reading
+ *   the data from its start again.
+ * - A writer takes the points in the order of the file, and their number must
+ *   be known before the first one is written, since the description is part of
+ *   the file.
+ * - After a failure while the points are written, the writer refuses further
+ *   calls.
  * - The library allocates with `malloc`; it has no custom allocators, since the
  *   zip libraries it builds on could not honor them.
  * - The library is not meant for microcontroller firmware: the zip container
@@ -107,9 +110,8 @@
  * target_link_libraries(main PRIVATE x3pio::x3pio)
  * @endcode
  *
- * Source files that use the library include `<x3pio/x3pio.h>`, and
- * `<x3pio/file.h>` for the functions that open files. See Examples for typical
- * uses. Without CMake, compile and link with the flags that pkg-config
+ * Source files that use the library include `<x3pio/x3pio.h>`. See Examples for
+ * typical uses. Without CMake, compile and link with the flags that pkg-config
  * reports:
  * @code{.sh}
  * cc main.c $(pkg-config --cflags --libs x3pio) -o main
@@ -117,36 +119,59 @@
  * A static library needs `--static`, which adds minizip-ng and Expat.
  *
  * @section bindings Other Languages
- * The interface is plain C: opaque handles, functions that return a status,
- * structures that are passed by pointer, and no macros that a binding would
- * have to expand. A function that returns a structure by value has a twin that
- * takes a pointer, for a language that cannot take a structure as a return
- * value: x3pio_document_get_axis(), x3pio_document_get_transformation(),
- * x3pio_document_get_dimensions(), x3pio_transformation_init() and
- * x3pio_compression_init(). The program surface.py in `examples/python` writes
- * and reads a file with ctypes.
+ * The interface is plain C: two opaque handles, the reader and the writer,
+ * structures whose members are all public, functions that return a status, and
+ * no macros that a binding would have to expand. The functions that return a
+ * structure by value, such as x3pio_surface() and x3pio_compose(), only fill
+ * data that a binding can also fill itself. The program surface.py in
+ * `examples/python` writes and reads a file with ctypes.
  *
- * @section layers Surfaces, Points and Stored Values
- * The library offers the points on three levels, from which a program takes the
- * one that suits it:
+ * @section errors Errors
+ * A function that can fail returns an #x3pio_status. There is a reader or a
+ * writer only if the call that opens or creates it returns #X3PIO_OK, so there
+ * is nothing to close after a failure; that call gives the reason through its
+ * last argument. Later failures leave it with the handle, see
+ * x3pio_reader_message() and x3pio_writer_message().
  *
- * - **A surface as a z matrix**, x3pio_read_z_matrix() and
- *   x3pio_write_z_matrix(): for a file whose x and y axes are incremental,
- *   x3pio_document_has_z_matrix() tells. The z coordinate is a function of the
- *   position in the matrix, and x and y are the index times the increment. It
- *   is what roughness and form parameters, filters, levelling, image displays
- *   and image libraries work on.
- * - **Points**, x3pio_read_points() and x3pio_write_points(): for every file,
- *   also point clouds and files that store x and y. A grid with incremental
- *   axes gives its x and y too. It is what a viewer of 3-d data, a mesh or
- *   point cloud library or a comparison with a model works on.
- * - **Stored values**, x3pio_read_data() and x3pio_write_data(): the numbers as
- *   the file has them, with the mask, for a converter or an editor that must
- *   not round. x3pio_decode_points() turns them into points, and
- *   x3pio_decode_values() and x3pio_encode_values() convert one axis.
+ * @code
+ * x3pio_reader *reader = NULL;
+ * const char *message = NULL;
+ * if (x3pio_open_file("part.x3p", NULL, &reader, &message) != X3PIO_OK)
+ * {
+ *     fprintf(stderr, "%s\n", message);
+ *     return EXIT_FAILURE;
+ * }
+ * @endcode
  *
- * They are in the view coordinate system. The first two have variants with
- * `global` in their name, see @ref coordinates.
+ * @section model Description and Points
+ * A file is a **description**, x3pio_info, and its **points**.
+ *
+ * The description holds the revision, the kind of the data, the number of
+ * points, the three axes, the transformation and the metadata. A reader has it
+ * as soon as the file is open, x3pio_reader_info(). A writer is created with
+ * it; x3pio_surface(), x3pio_profile() and x3pio_point_cloud() fill the common
+ * forms, and the program sets the other members. The description of a file that
+ * was read creates a file of the same form.
+ *
+ * The points live in the memory of the program. x3pio_buffers names where: a
+ * channel for x, y, z and the validity of the points, each with a pointer, the
+ * type of the numbers and the strides. A program binds the channels that it
+ * needs. The first argument of x3pio_read() and x3pio_write() says what the
+ * numbers mean:
+ *
+ * | #x3pio_values | Numbers | Used by |
+ * | --- | --- | --- |
+ * | #X3PIO_STORED | as the file holds them, in the type of the axis | converters and editors, which must not round |
+ * | #X3PIO_VIEW | metres in the view system | evaluation, filters, image displays |
+ * | #X3PIO_GLOBAL | metres in the global system | 3-d viewers, comparison with a model |
+ *
+ * x3pio_convert() does the same conversions for points that are in memory.
+ *
+ * The x and y of an incremental axis are not stored. In #X3PIO_VIEW and
+ * #X3PIO_GLOBAL a channel for them receives the index of the point times the
+ * increment, so a program reads points of every file alike. The z coordinates
+ * of a grid alone are the matrix that roughness and form parameters, filters
+ * and image libraries work on.
  *
  * @section coordinates Coordinate Systems
  * The standard has two coordinate systems. The **view** system is the one in
@@ -159,26 +184,14 @@
  *
  * Three rules follow for a program:
  *
- * -# **A file holds view coordinates.** No function changes them when it saves
- *    or applies the transformation unasked. A program evaluates a surface in the
- *    view system, where it is a function of x and y.
+ * -# **A file holds view coordinates.** No function applies the transformation
+ *    to them unasked. A program evaluates a surface in the view system, where
+ *    it is a function of x and y.
  * -# **The transformation is a property of the data set.** A program keeps it
- *    beside the data, sets it before it creates a file and writes it unchanged
- *    when it saves.
- * -# **A function with `global` in its name applies it on the way.** The
- *    program works in the global system, the file still holds view coordinates.
- *
- * | What the program has | Write | Read |
- * | --- | --- | --- |
- * | Matrix from an instrument, view | x3pio_write_z_matrix() | x3pio_read_z_matrix() |
- * | Matrix of heights on the part, no rotation | x3pio_write_global_z_matrix() | x3pio_read_global_z_matrix() |
- * | Points in the sensor system | x3pio_write_points() | x3pio_read_points() |
- * | Points in part or machine coordinates | x3pio_write_global_points() | x3pio_read_global_points() |
- *
- * For points that are placed otherwise, x3pio_transformation_apply() takes
- * buffers, x3pio_transformation_to_global() a single point, and
- * x3pio_transformation_to_matrix() gives the matrix that a 3-d renderer takes
- * as the model matrix, so it needs no converted points at all.
+ *    beside the data, sets it in the description before it creates a file and
+ *    writes it unchanged when it saves.
+ * -# **#X3PIO_GLOBAL applies it on the way.** The program works in the global
+ *    system, the file still holds view coordinates.
  *
  * What the usual steps of a measurement program do with the two:
  *
@@ -186,33 +199,33 @@
  * | --- | --- | --- |
  * | Measure | view, from the sensor | pose of the sensor, known beforehand |
  * | Filter, level, evaluate | view; z may change | unchanged |
- * | Align to a part or a model | unchanged | x3pio_document_transform() |
+ * | Align to a part or a model | unchanged | compose the correction with it |
  * | Cut out a region | the region | compose with the shift of its first point |
  * | Show or compare | view, placed for the purpose | unchanged |
  *
  * The pose of a sensor on a machine is often a chain, such as sensor to machine
- * and machine to part; x3pio_transformation_compose() joins it, and
- * x3pio_transformation_invert() turns an alignment that a controller states
- * from the machine to the part into the direction of the standard. A rotation
- * comes from an axis and an angle, a frame from an origin, a direction of x and
- * a vector in the xy plane, and from a matrix or a quaternion.
+ * and machine to part; x3pio_compose() joins it, and x3pio_invert() turns an
+ * alignment that a controller states from the machine to the part into the
+ * direction of the standard. A rotation comes from x3pio_from_axis_angle(),
+ * x3pio_from_frame(), x3pio_from_quaternion() or the matrix itself, and
+ * x3pio_to_matrix4() gives the model matrix that a 3-d renderer takes, so it
+ * needs no converted points at all.
+ *
+ * **Global points.** With #X3PIO_GLOBAL a writer takes every channel that the
+ * stored values depend on: x, y and z under a rotation, z alone for a surface
+ * without one. Under a rotation the points of a grid are no matrix in the
+ * global system; a program binds x, y and z and takes them as points. A grid
+ * with incremental axes has its x and y from the index, so global points that
+ * are not on the grid belong in a file with absolute axes or in a point cloud.
+ * A program that has only global points and no pose of a sensor, such as those
+ * of a coordinate measuring machine, leaves the rotation at the identity.
  *
  * **The offset.** The standard recommends an offset that centres the stored
  * points on the origin: points far from it lose resolution in a type of float,
- * and an integer type has a range of its increment.
- * x3pio_transformation_center() sets it to the middle of the box around the
- * points of the global system before the file is created. It need not be exact:
- * a program that writes while it measures takes the centre of its measuring
- * range. With z alone bound only the offset of z is set, which centres the
- * heights of a matrix for x3pio_write_global_z_matrix().
- *
- * Under a rotation the points of a grid are no matrix in the global system, so
- * the functions of the global z matrix refuse it, and the points are read with
- * x3pio_read_global_points(). A grid with incremental axes has its x and y from
- * the index, so global points that are not on the grid belong in a file with
- * absolute axes or in a point cloud. A program that has only global points and
- * no pose of a sensor, such as those of a coordinate measuring machine, leaves
- * the rotation at the identity.
+ * and an integer type has a range of its increment. x3pio_center() sets it to
+ * the middle of the box around points of the global system before the file is
+ * created. It need not be exact: a program that writes while it measures takes
+ * the centre of its measuring range.
  *
  * The origin of a matrix with incremental axes is its first point. A region
  * that begins at the point (u0, v0) therefore has the transformation composed
@@ -225,23 +238,20 @@
  *
  * @section points_access Lists, Matrices and Layers
  * A point cloud is a list of points. A profile or a surface is a matrix of
- * `size_x` times `size_y` points, and has `size_z` layers that follow each other
- * in the file. All of them are transferred with the same functions, in the order
- * of the file, in as many calls and parts as the program wants:
- * - A buffer of the program that lies flat, such as an array, a member of an
- *   array of structures or a vector of points, takes any part of the points. A
- *   list of points of the application is filled from a surface in pieces of any
- *   size.
- * - A buffer with a row stride, such as an image with padded rows or a
- *   sub-image, holds whole runs along u, so the number of points is a multiple
- *   of `size_x` and the earlier parts ended at a run.
- * - The layers are separate regions of the program or one region. A call can name
- *   another array for each layer, see `layers.c`, or a single buffer receives
- *   the layers one after the other. Layers cannot be interleaved in memory. A
- *   layer that the program does not want is skipped with x3pio_skip_points(),
- *   which reads the data and checks it, but delivers nothing.
- * - Points that were not measured: a matrix marks them, as a mask or by NaN; a
- *   point cloud holds no such point.
+ * `size[0]` times `size[1]` points with `size[2]` layers, and u varies fastest,
+ * then v, then w.
+ * - A stride of 0 packs the numbers. An array, a member of an array of
+ *   structures, a column-major matrix, an image with padded rows and an image
+ *   whose first row is at the bottom are strides.
+ * - x3pio_read() takes a region, a box of points in u, v and w, or null for all.
+ *   The buffers hold the points of the region, so a program reads a row, a
+ *   tile or a layer at a time with the memory for one.
+ * - x3pio_write() takes the next points. Channels without a stride along v and w
+ *   are lists and take any number of points; with a stride along v a call takes
+ *   whole rows, and with a stride along w whole layers. Each call can name
+ *   another array, so layers can be separate images, see `layers.c`.
+ * - A point that was not measured has a validity of 0, and a z of NaN in metres.
+ *   A writer takes either of the two. A point cloud holds no such point.
  */
 
 /**
@@ -276,36 +286,31 @@
  * coordinate system. Offset and rotation do not change the values of the file:
  * `global = R * (I * stored) + O`, see @ref coordinates. The offset is the
  * element `Offset` of each axis and the rotation the element `Rotation`,
- * together x3pio_document_transformation().
+ * together the transformation of x3pio_info.
  *
  * @section format_missing Missing Points
  * A floating-point value that is NaN marks a point that was not measured. An
  * integer has no such value, so the file holds a mask in `valid.bin` with one
  * bit for each point, which is the bit `j % 8` (least significant first) of the
- * byte `j / 8`. A reader gives the mask as a byte for each point, a writer
- * takes it in the same form, see x3pio_validity_pack().
+ * byte `j / 8`. In the memory of the program the mask is a byte for each point,
+ * the channel `valid` of x3pio_buffers.
  *
  * @section format_binary Binary Format
  * `data.bin` holds for each point the values of its absolute axes in the order
  * X, Y, Z, as little-endian numbers without padding. The points follow in the
- * order of the standard: u varies fastest, then v, then w, the layer. Any
- * number of points can be read or written in a call; only a buffer with a row
- * stride needs whole runs along u of `size_x` points. The standard
- * contradicts itself on the byte order; the files in use are little-endian,
- * and so are those of the library.
+ * order of the standard: u varies fastest, then v, then w, the layer. The
+ * standard contradicts itself on the byte order; the files in use are
+ * little-endian, and so are those of the library.
  *
  * @section format_text Text Format
  * The points are `Datum` elements in `DataList` and the values of a point are
  * separated by semicolons; an empty `Datum` is a point that was not measured.
  * ISO 25178-72 recommends the binary format for a dataset of more than 10,000
  * points, because it is more compact and faster to read and write, and
- * explicitly allows it for smaller datasets too. The text format is therefore
- * meant for small datasets, and a reader accepts a larger one without
- * complaint. A text file is bound to main.xml, so a reader parses it as a whole
- * when the file is opened and holds the numbers of all points, about 25 bytes
- * for each point of three axes, and a writer holds them until the file is
- * ended. A reader refuses a main.xml with more than 64 MiB of text in its
- * elements.
+ * explicitly allows it for smaller datasets too. The library writes text when
+ * x3pio_write_options asks for it and reads it from any file; in both
+ * directions the points are streamed, as in the binary format. A reader refuses
+ * a main.xml with more than 64 MiB of text in its elements other than `Datum`.
  *
  * @section format_vendor Vendor Files
  * A vendor adds files to the container, and registers them by an identifier in
@@ -330,24 +335,19 @@
  * reads both as the same name, and so does the x3pio package.
  *
  * The functions hide this difference, so that a program serves both revisions
- * with the same calls. A file has an identifier of its own, the vendor, a `/`
- * and the path of the file below it: in Amendment 1 it is the identifier of
- * main.xml, and in 2017 it is made from the one identifier and the name of the
- * file in the container.
- * - x3pio_add_vendor_file() adds a file by its vendor and its path, and
- *   x3pio_add_vendor_file_by_id() by its identifier in full, as a reader
- *   reports it, which is how the files of one file are copied into another.
- *   x3pio_add_vendor_id() registers an identifier without a file.
- * - x3pio_reader_vendor_file_count() and the functions after it list the files
- *   with their identifiers, x3pio_reader_find_vendor_file() finds the next one
- *   below a vendor or a folder of it, and x3pio_read_vendor_file() reads one by
- *   its identifier without reading any other member. x3pio_read_member() reads a
- *   member of the container by its name.
+ * with the same calls. A file has an identifier, a URI: in Amendment 1 it is the
+ * one in main.xml, and in 2017 it is made from the one identifier and the name
+ * of the file in the container.
+ * - x3pio_vendor_add() adds a file by its identifier, or registers an
+ *   identifier without a file.
+ * - x3pio_vendor_count() and x3pio_vendor_id() list the identifiers, and
+ *   x3pio_vendor_read() reads one file without reading any other member. Adding
+ *   what was listed to a writer of the same revision copies the files.
  *
- * ISO 25178-72:2017 cannot take the identifiers of Amendment 1 as they are,
- * since an identifier does not say where the vendor ends and the path begins:
- * a program that converts a file to the first revision names the vendor itself,
- * and adds the files with it.
+ * ISO 25178-72:2017 cannot take the identifiers of several vendors. An
+ * identifier does not say where the vendor ends and the path begins, so the
+ * writer of that revision takes as the vendor the identifier that is added
+ * first without a file, and otherwise the URI up to the host name.
  *
  * @section format_zip The Zip Container
  *
@@ -382,6 +382,7 @@
  * of the two, since an unknown revision may store its data differently, a size
  * that is not a whole number, an increment that is zero or infinite; a data file whose length
  * does not fit the dimensions. A checksum that is readable and does not match
- * fails with X3PIO_ERR_CHECKSUM. A program that wants to read such a file
- * regardless turns the check off with x3pio_reader_set_verify().
+ * is reported with X3PIO_ERR_CHECKSUM: the file does not open, and a read of
+ * the points fails. A program that wants the data nonetheless sets
+ * x3pio_read_options::ignore_checksum. x3pio_verify() checks every member.
  */

@@ -406,18 +406,34 @@ bool xsd_validate(const char *schema, const void *xml, size_t size, char *error,
 file_spec default_spec(void)
 {
     file_spec spec = {0};
-    spec.revision = X3PIO_REVISION_AMD1;
-    spec.storage = X3PIO_STORAGE_BINARY;
-    spec.z_type = X3PIO_TYPE_DOUBLE;
+    spec.revision = X3PIO_AMD1;
+    spec.z_type = X3PIO_DOUBLE;
     spec.metadata = true;
-    spec.compression = x3pio_compression_default();
     return spec;
 }
 
-x3pio_status create_in_buffer(x3pio_writer *writer, const x3pio_document *doc,
-                              x3pio_buffer *out)
+x3pio_metadata base_metadata(x3pio_revision revision)
 {
-    return x3pio_create_memory_into(writer, doc, out);
+    x3pio_metadata m = {0};
+    m.creator = "Jane Doe, Metrology <Lab>";
+    m.manufacturer = "Acme";
+    m.model = "Scanner 3000";
+    m.serial = "42";
+    m.version = "1.0";
+    m.probing = X3PIO_NON_CONTACTING;
+    m.probing_identification = "confocal";
+    m.comment = "A <test> & more";
+    m.date = (x3pio_time){2026, 3, 4, 12, 30, 0, 0, true, 60};
+    if (revision == X3PIO_2017)
+    {
+        m.calibration_date = (x3pio_time){2026, 1, 2, 8, 0, 0, 0, true, 60};
+    }
+    return m;
+}
+
+size_t points_of(const x3pio_info *info)
+{
+    return info->size[0] * info->size[1] * info->size[2];
 }
 
 bool read_whole_file(const char *path, x3pio_buffer *out)
@@ -451,44 +467,25 @@ bool read_whole_file(const char *path, x3pio_buffer *out)
 
 void create_base_file(const file_spec *spec, x3pio_buffer *out)
 {
-    x3pio_document *doc = NULL;
-    CHECK_OK(x3pio_document_create(&doc));
-    CHECK_OK(x3pio_document_set_revision(doc, spec->revision));
-    const double increment =
-        spec->z_type == X3PIO_TYPE_DOUBLE || spec->z_type == X3PIO_TYPE_FLOAT
-            ? 1.0
-            : 1e-9;
-    CHECK_OK(x3pio_document_set_feature_surface(doc, 4, 3, 1e-6, 1e-6,
-                                                spec->z_type, increment, 1));
-    if (spec->metadata)
-    {
-        x3pio_timestamp date = {2026, 3, 4, 12, 30, 0, 0, true, 60};
-        CHECK_OK(x3pio_document_set_date(doc, &date));
-        CHECK_OK(x3pio_document_set_creator(doc, "Jane Doe, Metrology <Lab>"));
-        CHECK_OK(x3pio_document_set_manufacturer(doc, "Acme"));
-        CHECK_OK(x3pio_document_set_model(doc, "Scanner 3000"));
-        CHECK_OK(x3pio_document_set_serial(doc, "42"));
-        CHECK_OK(x3pio_document_set_version(doc, "1.0"));
-        CHECK_OK(
-            x3pio_document_set_probing_type(doc, X3PIO_PROBING_NON_CONTACTING));
-        CHECK_OK(x3pio_document_set_probing_identification(doc, "confocal"));
-        CHECK_OK(x3pio_document_set_comment(doc, "A <test> & more"));
-    }
+    x3pio_info info = x3pio_surface(4, 3, 1e-6, 1e-6, spec->z_type);
+    info.revision = spec->revision;
+    info.axes[2].increment =
+        spec->z_type == X3PIO_DOUBLE || spec->z_type == X3PIO_FLOAT ? 1.0
+                                                                    : 1e-9;
+    const x3pio_metadata metadata = base_metadata(spec->revision);
+    info.metadata = spec->metadata ? &metadata : NULL;
     double z[12];
     for (size_t i = 0; i < 12; ++i)
     {
         z[i] = spec->missing && i == 5 ? NAN : 1e-7 * (double)(i + 1);
     }
+    const x3pio_write_options options = {spec->text, spec->compression_level};
     x3pio_writer *writer = NULL;
-    CHECK_OK(x3pio_writer_create(&writer));
-    CHECK_OK(x3pio_writer_set_storage(writer, spec->storage));
-    CHECK_OK(x3pio_writer_set_compression(writer, &spec->compression));
-    CHECK_OK(create_in_buffer(writer, doc, out));
-    CHECK_OK(x3pio_write_z_matrix(writer,
-                                  x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
-    CHECK_OK(x3pio_end_file(writer));
-    x3pio_writer_free(writer);
-    x3pio_document_free(doc);
+    CHECK_OK(x3pio_create_memory_into(&info, &options, out, &writer));
+    const x3pio_const_buffers from = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    CHECK_OK(x3pio_write(writer, X3PIO_VIEW, &from, 12));
+    CHECK_OK(x3pio_finish(writer));
+    x3pio_writer_close(writer);
 }
 
 void create_base_archive(const file_spec *spec, archive *a)
@@ -500,26 +497,27 @@ void create_base_archive(const file_spec *spec, archive *a)
     x3pio_buffer_free(&bytes);
 }
 
-x3pio_reader *open_archive(const archive *a, x3pio_buffer *keep, bool verify,
+x3pio_reader *open_archive(const archive *a, x3pio_buffer *keep,
                            x3pio_status *status)
 {
     x3pio_reader *reader = NULL;
-    CHECK_OK(x3pio_reader_create(&reader));
-    CHECK_OK(x3pio_reader_set_verify(reader, verify));
     CHECK(archive_zip(a, keep));
-    *status = x3pio_open_memory(reader, keep->data, keep->size);
+    *status = x3pio_open_memory(keep->data, keep->size, NULL, &reader, NULL);
+    return reader;
+}
+
+x3pio_reader *open_bytes(const x3pio_buffer *bytes)
+{
+    x3pio_reader *reader = NULL;
+    CHECK_OK(x3pio_open_memory(bytes->data, bytes->size, NULL, &reader, NULL));
     return reader;
 }
 
 double *read_heights_of(x3pio_reader *reader)
 {
-    const size_t count =
-        x3pio_document_point_count(x3pio_reader_document(reader));
+    const size_t count = points_of(x3pio_reader_info(reader));
     double *z = malloc(count * sizeof *z);
-    /* The z coordinates of any file, also of one that has no z matrix. */
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.z = (x3pio_field){z, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    CHECK_OK(x3pio_read_points(reader, &into, count));
+    const x3pio_buffers into = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    CHECK_OK(x3pio_read(reader, X3PIO_VIEW, NULL, &into));
     return z;
 }

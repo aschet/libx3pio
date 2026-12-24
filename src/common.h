@@ -12,7 +12,6 @@
 #ifndef X3PIO_SRC_COMMON_H
 #define X3PIO_SRC_COMMON_H
 
-#include <x3pio/convert.h>
 #include <x3pio/x3pio.h>
 
 #include <stdbool.h>
@@ -23,20 +22,7 @@
 #include <string.h>
 
 /** The number of points a reader or a writer converts at a time. */
-#define X3PIO_DEFAULT_CHUNK 8192
-/** The largest number of bytes a conversion needs per point. */
-#define X3PIO_BYTES_PER_POINT 64
-
-/**
- * Tells whether a number of points is a valid size of a chunk: not 0, and not
- * so large that the buffers of a chunk cannot be counted in bytes.
- *
- * @param chunk The number of points.
- */
-static inline bool x3pio_chunk_valid(size_t chunk)
-{
-    return chunk > 0 && chunk <= SIZE_MAX / X3PIO_BYTES_PER_POINT;
-}
+#define X3PIO_BLOCK 4096
 
 /**
  * Limits a number to the range of the elements of a rotation, [-1, 1].

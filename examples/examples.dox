@@ -4,15 +4,15 @@
  * SPDX-License-Identifier: MIT
  */
 
-/** @example write_z_matrix.c */
+/** @example write_surface.c */
 
-/** @example read_z_matrix.c */
+/** @example read_surface.c */
 
 /** @example read_stream.c */
 
-/** @example write_data.c */
+/** @example write_stored.c */
 
-/** @example read_data.c */
+/** @example read_stored.c */
 
 /** @example points.c */
 

@@ -6,13 +6,14 @@
 
 /**
  * @file
- * @brief Putting the document together from what the scan of main.xml
+ * @brief Putting the description together from what the scan of main.xml
  * collected.
  */
 
 #include "allocate.h"
 #include "text.h"
 #include "timestamp.h"
+#include "vendor.h"
 #include "xml_state.h"
 #include <limits.h>
 #include <math.h>
@@ -103,12 +104,12 @@ static bool revision_of_text(const char *text, size_t size,
     if (used == 0
         || (used == sizeof first - 1 && memcmp(normalized, first, used) == 0))
     {
-        *revision = X3PIO_REVISION_2017;
+        *revision = X3PIO_2017;
         return true;
     }
     if (used == sizeof amd1 - 1 && memcmp(normalized, amd1, used) == 0)
     {
-        *revision = X3PIO_REVISION_AMD1;
+        *revision = X3PIO_AMD1;
         return true;
     }
     return false;
@@ -135,7 +136,7 @@ static bool parse_code(const char *text, size_t size, const char *codes,
 
 static x3pio_status build_axis(state *s, size_t k, double *offset)
 {
-    x3pio_axis *axis = &s->document->axes[k];
+    x3pio_axis *axis = &s->description->info.axes[k];
     const int base = L_AXIS_BASE + 4 * (int)k;
     size_t size = 0;
     if (!have(s, base + L_AXIS_TYPE))
@@ -150,12 +151,12 @@ static x3pio_status build_axis(state *s, size_t k, double *offset)
         return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
                           "An axis has an unknown AxisType");
     }
-    axis->type = index == 0 ? X3PIO_AXIS_INCREMENTAL : X3PIO_AXIS_ABSOLUTE;
+    axis->incremental = index == 0;
     text = leaf_text(s, base + L_AXIS_DATA, &size);
-    axis->data_type = X3PIO_TYPE_DOUBLE;
+    axis->type = X3PIO_DOUBLE;
     if (size == 0)
     {
-        if (axis->type == X3PIO_AXIS_ABSOLUTE)
+        if (!axis->incremental)
         {
             return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
                               "An absolute axis has no DataType");
@@ -163,10 +164,9 @@ static x3pio_status build_axis(state *s, size_t k, double *offset)
     }
     else if (parse_code(text, size, "ILFD", &index))
     {
-        static const x3pio_type types[4] = {X3PIO_TYPE_INT16, X3PIO_TYPE_INT32,
-                                            X3PIO_TYPE_FLOAT,
-                                            X3PIO_TYPE_DOUBLE};
-        axis->data_type = types[index];
+        static const x3pio_type types[4] = {X3PIO_INT16, X3PIO_INT32,
+                                            X3PIO_FLOAT, X3PIO_DOUBLE};
+        axis->type = types[index];
     }
     else
     {
@@ -178,11 +178,6 @@ static x3pio_status build_axis(state *s, size_t k, double *offset)
     if (status != X3PIO_OK)
     {
         return status;
-    }
-    if (axis->increment == 0.0)
-    {
-        return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
-                          "An axis has an Increment of zero");
     }
     return number_of(s, base + L_AXIS_OFFSET, 0.0, offset);
 }
@@ -204,7 +199,7 @@ static x3pio_status build_rotation(state *s, int base,
             return status;
         }
         /* Elements a hair beyond +-1 come from rounding when writing. */
-        if (fabs(v) > 1.0 + 1e-6)
+        if (fabs(v) > 1.0 + 1e-5)
         {
             return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
                               "A rotation element lies outside [-1, 1]");
@@ -226,20 +221,12 @@ static bool any_of(const state *s, int base, int count)
     return false;
 }
 
-static bool assign(state *s, char **field, int id, bool raw)
+/* Copies the text of a leaf to a string that the description owns. */
+static bool assign(state *s, char **field, int id)
 {
     size_t size = 0;
-    const char *text;
-    if (raw)
-    {
-        text = s->leaves[id] != NULL ? s->leaves[id] : "";
-        size = strlen(text);
-    }
-    else
-    {
-        text = leaf_text(s, id, &size);
-    }
-    if (!x3pio_document_assign(field, text, size))
+    const char *text = leaf_text(s, id, &size);
+    if (!x3pio_assign(field, text, size))
     {
         x3pio_xml_fail_memory(s);
         return false;
@@ -247,140 +234,111 @@ static bool assign(state *s, char **field, int id, bool raw)
     return true;
 }
 
+/* A date from a leaf; a text that is no date, such as "N/A", is none. */
+static void date_of(const state *s, int id, x3pio_time *date)
+{
+    size_t size = 0;
+    const char *text = leaf_text(s, id, &size);
+    char buffer[64];
+    if (size < sizeof buffer)
+    {
+        memcpy(buffer, text, size);
+        buffer[size] = '\0';
+        if (!x3pio_time_parse(buffer, date))
+        {
+            *date = (x3pio_time){0};
+        }
+    }
+}
+
 static x3pio_status build_metadata(state *s)
 {
-    x3pio_document *d = s->document;
-    d->has_metadata = true;
+    x3pio_description *d = s->description;
+    d->info.metadata = &d->metadata;
+    date_of(s, L_DATE, &d->metadata.date);
+    date_of(s, L_CALIBRATION, &d->metadata.calibration_date);
     size_t size = 0;
-    const char *text = leaf_text(s, L_DATE, &size);
-    char buffer[64];
-    /* A date that is no date, such as "N/A", is no date. */
-    if (size < sizeof buffer)
-    {
-        memcpy(buffer, text, size);
-        buffer[size] = '\0';
-        d->has_date = x3pio_timestamp_parse(buffer, &d->date);
-    }
-    text = leaf_text(s, L_CALIBRATION, &size);
-    if (size < sizeof buffer)
-    {
-        memcpy(buffer, text, size);
-        buffer[size] = '\0';
-        d->has_calibration = x3pio_timestamp_parse(buffer, &d->calibration);
-    }
-    text = leaf_text(s, L_PROBING_TYPE, &size);
-    d->probing = X3PIO_PROBING_UNKNOWN;
+    const char *text = leaf_text(s, L_PROBING_TYPE, &size);
+    d->metadata.probing = X3PIO_PROBING_UNKNOWN;
     if (x3pio_equals_nocase(text, size, "contacting"))
     {
-        d->probing = X3PIO_PROBING_CONTACTING;
+        d->metadata.probing = X3PIO_CONTACTING;
     }
     else if (x3pio_equals_nocase(text, size, "noncontacting"))
     {
-        d->probing = X3PIO_PROBING_NON_CONTACTING;
+        d->metadata.probing = X3PIO_NON_CONTACTING;
     }
     else if (x3pio_equals_nocase(text, size, "software"))
     {
-        d->probing = X3PIO_PROBING_SOFTWARE;
+        d->metadata.probing = X3PIO_SOFTWARE;
     }
-    if (!assign(s, &d->creator, L_CREATOR, false)
-        || !assign(s, &d->manufacturer, L_MANUFACTURER, false)
-        || !assign(s, &d->model, L_MODEL, false)
-        || !assign(s, &d->serial, L_SERIAL, false)
-        || !assign(s, &d->version, L_VERSION, false)
-        || !assign(s, &d->probing_identification, L_PROBING_ID, false)
-        || !assign(s, &d->comment, L_COMMENT, true))
+    static const int leaves[X3PIO_TEXT_COUNT] = {
+        L_CREATOR, L_MANUFACTURER, L_MODEL,  L_SERIAL,
+        L_VERSION, L_PROBING_ID,   L_COMMENT};
+    for (size_t i = 0; i < X3PIO_TEXT_COUNT; ++i)
     {
-        return X3PIO_ERR_MEMORY;
+        /* A comment keeps its white space. */
+        if (i == X3PIO_TEXT_COMMENT)
+        {
+            text = s->leaves[L_COMMENT] != NULL ? s->leaves[L_COMMENT] : "";
+            size = strlen(text);
+        }
+        else
+        {
+            text = leaf_text(s, leaves[i], &size);
+        }
+        if (!x3pio_description_set_text(d, (x3pio_text)i, text, size))
+        {
+            return x3pio_fail(s->message, X3PIO_ERR_MEMORY, "Out of memory");
+        }
     }
     return X3PIO_OK;
 }
 
-/* Checks the Datum elements against the axes and moves their numbers into the
- * document. */
-static x3pio_status build_datums(state *s)
+/* Checks what was seen of the Datum elements against the axes. */
+static x3pio_status check_datums(const state *s)
 {
-    x3pio_document *d = s->document;
-    const size_t absolute = x3pio_document_absolute_count(d);
-    const size_t count = x3pio_document_point_count(d);
-    if (s->datum_count != count)
+    const x3pio_info *info = &s->description->info;
+    const datum_summary *sum = &s->summary;
+    if (sum->count != (uint64_t)x3pio_info_points(info))
     {
         return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
                           "DataList does not hold a Datum for every point");
     }
-    size_t total = 0;
-    if (!x3pio_multiply(count, absolute, &total))
+    if (sum->fields != 0 && sum->fields != x3pio_info_stored_axes(info))
     {
-        return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
-                          "The dimensions of the points are too large");
+        return x3pio_fail(
+            s->message, X3PIO_ERR_FORMAT,
+            "A Datum does not hold a number for every axis that is stored");
     }
-    x3pio_coordinate axes[3];
-    size_t axis_count = 0;
-    for (size_t k = 0; k < 3; ++k)
+    size_t column = 0;
+    for (size_t k = 0; k < 3 && sum->fields != 0; ++k)
     {
-        if (d->axes[k].type == X3PIO_AXIS_ABSOLUTE)
+        if (info->axes[k].incremental)
         {
-            axes[axis_count++] = (x3pio_coordinate)k;
-        }
-    }
-    d->text_values = x3pio_allocate_array(total, sizeof(double));
-    d->text_valid = x3pio_allocate(count);
-    if (d->text_values == NULL || d->text_valid == NULL)
-    {
-        return x3pio_fail(s->message, X3PIO_ERR_MEMORY, "Out of memory");
-    }
-    d->text_value_count = total;
-    size_t from = 0;
-    bool all_valid = true;
-    for (size_t i = 0; i < count; ++i)
-    {
-        const size_t fields = s->counts[i];
-        if (fields == 0)
-        {
-            for (size_t k = 0; k < absolute; ++k)
-            {
-                d->text_values[i * absolute + k] = NAN;
-            }
-            d->text_valid[i] = 0;
-            all_valid = false;
             continue;
         }
-        if (fields != absolute)
+        if (x3pio_integer_type(info->axes[k].type))
         {
-            return x3pio_fail(
-                s->message, X3PIO_ERR_FORMAT,
-                "A Datum does not hold a number for every axis that is stored");
-        }
-        for (size_t k = 0; k < absolute; ++k)
-        {
-            const double value = s->values[from + k];
-            const x3pio_type type = d->axes[axes[k]].data_type;
-            if (type == X3PIO_TYPE_INT16 || type == X3PIO_TYPE_INT32)
+            const double limit =
+                info->axes[k].type == X3PIO_INT16 ? 32768.0 : 2147483648.0;
+            if (sum->fraction[column] || !(sum->lowest[column] >= -limit)
+                || !(sum->highest[column] < limit))
             {
-                const double limit =
-                    type == X3PIO_TYPE_INT16 ? 32768.0 : 2147483648.0;
-                if (value != floor(value) || value < -limit || value >= limit)
-                {
-                    return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
-                                      "A Datum holds a number that is no value "
-                                      "of an integer axis");
-                }
+                return x3pio_fail(s->message, X3PIO_ERR_FORMAT,
+                                  "A Datum holds a number that is no value of "
+                                  "an integer axis");
             }
-            d->text_values[i * absolute + k] = value;
         }
-        from += fields;
-        d->text_valid[i] = 1;
-    }
-    if (all_valid)
-    {
-        free(d->text_valid);
-        d->text_valid = NULL;
+        ++column;
     }
     return X3PIO_OK;
 }
 
 x3pio_status x3pio_xml_finish(state *s)
 {
-    x3pio_document *d = s->document;
+    x3pio_description *d = s->description;
+    x3pio_info *info = &d->info;
     const char **m = s->message;
     if (!s->root_seen)
     {
@@ -409,20 +367,16 @@ x3pio_status x3pio_xml_finish(state *s)
             return status;
         }
     }
-    memcpy(d->transformation.offset, offsets, sizeof offsets);
-    if (d->axes[2].type != X3PIO_AXIS_ABSOLUTE)
-    {
-        return x3pio_fail(m, X3PIO_ERR_FORMAT, "The z axis must be absolute");
-    }
+    memcpy(info->transformation.offset, offsets, sizeof offsets);
     x3pio_status status = X3PIO_OK;
     if (any_of(s, L_ROTATION_AXES, 9) || s->container_seen[E_ROTATION_AXES])
     {
-        status = build_rotation(s, L_ROTATION_AXES, &d->transformation);
+        status = build_rotation(s, L_ROTATION_AXES, &info->transformation);
     }
     else if (any_of(s, L_ROTATION_RECORD, 9)
              || s->container_seen[E_ROTATION_RECORD])
     {
-        status = build_rotation(s, L_ROTATION_RECORD, &d->transformation);
+        status = build_rotation(s, L_ROTATION_RECORD, &info->transformation);
     }
     if (status != X3PIO_OK)
     {
@@ -495,7 +449,9 @@ x3pio_status x3pio_xml_finish(state *s)
         {
             return status;
         }
-        d->dims = (x3pio_dimensions){u, v, w, false};
+        info->size[0] = u;
+        info->size[1] = v;
+        info->size[2] = w;
     }
     else
     {
@@ -505,22 +461,24 @@ x3pio_status x3pio_xml_finish(state *s)
         {
             return status;
         }
-        d->dims = (x3pio_dimensions){count, 1, 1, true};
+        info->size[0] = count;
+        info->size[1] = 1;
+        info->size[2] = 1;
     }
     /* The data is what counts if the feature type disagrees with it. */
-    d->feature = feature;
-    if (d->dims.list)
+    info->feature = feature;
+    if (list)
     {
-        d->feature = X3PIO_POINT_CLOUD;
+        info->feature = X3PIO_POINT_CLOUD;
     }
-    else if (d->feature == X3PIO_POINT_CLOUD
-             || (d->feature == X3PIO_PROFILE && d->dims.size_y != 1))
+    else if (feature == X3PIO_POINT_CLOUD
+             || (feature == X3PIO_PROFILE && info->size[1] != 1))
     {
-        d->feature = X3PIO_SURFACE;
+        info->feature = X3PIO_SURFACE;
     }
     text = leaf_text(s, L_REVISION, &size);
     /* A revision that is not known may store its data differently. */
-    if (!revision_of_text(text, size, &d->revision))
+    if (!revision_of_text(text, size, &info->revision))
     {
         return x3pio_fail(m, X3PIO_ERR_FORMAT,
                           "The revision is not one that the library reads");
@@ -528,7 +486,12 @@ x3pio_status x3pio_xml_finish(state *s)
     /* Only Amd 1 allows several vendor identifiers. */
     if (d->vendor_count > 1)
     {
-        d->revision = X3PIO_REVISION_AMD1;
+        info->revision = X3PIO_AMD1;
+    }
+    const char *reason = "";
+    if (!x3pio_info_check(info, false, &reason))
+    {
+        return x3pio_fail(m, X3PIO_ERR_FORMAT, reason);
     }
 
     const bool link = s->container_seen[E_DATALINK];
@@ -548,26 +511,25 @@ x3pio_status x3pio_xml_finish(state *s)
                                                       "PointDataLink");
         }
         d->binary = true;
-        if (!assign(s, &d->point_path, L_POINT_LINK, false)
-            || !assign(s, &d->point_md5, L_POINT_MD5, false)
-            || !assign(s, &d->valid_path, L_VALID_LINK, false)
-            || !assign(s, &d->valid_md5, L_VALID_MD5, false))
+        if (!assign(s, &d->point_path, L_POINT_LINK)
+            || !assign(s, &d->point_md5, L_POINT_MD5)
+            || !assign(s, &d->valid_path, L_VALID_LINK)
+            || !assign(s, &d->valid_md5, L_VALID_MD5))
         {
             return X3PIO_ERR_MEMORY;
         }
     }
     else
     {
-        status = build_datums(s);
+        status = check_datums(s);
         if (status != X3PIO_OK)
         {
             return status;
         }
     }
     text = leaf_text(s, L_CHECKSUM_FILE, &size);
-    if (!x3pio_document_assign(&d->checksum_file,
-                               size > 0 ? text : "md5checksum.hex",
-                               size > 0 ? size : strlen("md5checksum.hex")))
+    if (!x3pio_assign(&d->checksum_file, size > 0 ? text : X3PIO_CHECKSUM_FILE,
+                      size > 0 ? size : strlen(X3PIO_CHECKSUM_FILE)))
     {
         return X3PIO_ERR_MEMORY;
     }

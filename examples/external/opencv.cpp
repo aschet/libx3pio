@@ -1,6 +1,5 @@
 // Smooth an x3p file with OpenCV.
 
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <opencv2/core.hpp>
@@ -16,10 +15,8 @@
 namespace
 {
 
-using Reader = std::unique_ptr<x3pio_reader, decltype(&x3pio_reader_free)>;
-using Writer = std::unique_ptr<x3pio_writer, decltype(&x3pio_writer_free)>;
-using Document =
-    std::unique_ptr<x3pio_document, decltype(&x3pio_document_free)>;
+using Reader = std::unique_ptr<x3pio_reader, decltype(&x3pio_reader_close)>;
+using Writer = std::unique_ptr<x3pio_writer, decltype(&x3pio_writer_close)>;
 
 void check(x3pio_status status, const char *message)
 {
@@ -30,65 +27,66 @@ void check(x3pio_status status, const char *message)
     }
 }
 
-// The document of the surface as float metres, with the metadata of the
-// source.
-Document copy_document(const x3pio_document *source)
+Reader open_reader(const char *path)
 {
-    x3pio_document *document = nullptr;
-    x3pio_document_create(&document);
-    x3pio_document_copy(document, source);
-    const x3pio_dimensions size = x3pio_document_dimensions(source);
-    x3pio_document_set_feature_surface(
-        document, size.size_x, size.size_y,
-        x3pio_document_axis(source, X3PIO_X).increment,
-        x3pio_document_axis(source, X3PIO_Y).increment, X3PIO_TYPE_FLOAT, 1.0,
-        1);
-    return {document, x3pio_document_free};
+    x3pio_reader *opened = nullptr;
+    const char *message = nullptr;
+    check(x3pio_open_file(path, nullptr, &opened, &message), message);
+    return Reader{opened, x3pio_reader_close};
 }
 
-Reader create_reader()
+Writer create_writer(const char *path, const x3pio_info &info)
 {
-    x3pio_reader *reader = nullptr;
-    x3pio_reader_create(&reader);
-    return {reader, x3pio_reader_free};
+    x3pio_writer *created = nullptr;
+    const char *message = nullptr;
+    check(x3pio_create_file(path, &info, nullptr, &created, &message), message);
+    return Writer{created, x3pio_writer_close};
 }
 
-Writer create_writer()
+// The description of one layer of the surface as float metres, with the
+// transformation and the metadata of the source. The metadata belongs to the
+// reader, which must therefore stay open while the writer is created.
+x3pio_info float_surface(const x3pio_reader *reader)
 {
-    x3pio_writer *writer = nullptr;
-    x3pio_writer_create(&writer);
-    return {writer, x3pio_writer_free};
+    x3pio_info info = *x3pio_reader_info(reader);
+    info.size[2] = 1;
+    info.axes[2].incremental = false;
+    info.axes[2].type = X3PIO_FLOAT;
+    info.axes[2].increment = 1.0;
+    return info;
 }
 
-Reader open(const char *path)
+// An image counts its rows from the top and a surface from y = 0. The channel
+// has a negative stride along v and begins at the last row, so the first row of
+// the file is the last row in memory and no copy is created. The stride is the
+// step of the image, so that an image that is not continuous, such as a region
+// of interest, is used as it is.
+template <typename Channel, typename Image> Channel bottom_up(Image &image)
 {
-    Reader reader = create_reader();
-    check(x3pio_open_file(reader.get(), path),
-          x3pio_reader_error_message(reader.get()));
-    return reader;
+    Channel channel{};
+    channel.data = image.ptr(image.rows - 1);
+    channel.type = X3PIO_FLOAT;
+    channel.stride[1] = -static_cast<std::ptrdiff_t>(image.step);
+    return channel;
 }
 
-// An image counts its rows from the top and a surface from y = 0. The layout
-// has a negative row stride and the pointer given with it is at the last row,
-// so the first row of the file is the last row in memory and no copy is
-// created. The step of the image is the row stride, so that an image that is
-// not continuous, such as a region of interest, is used as it is.
-x3pio_layout bottom_up(const cv::Mat &image)
+// The z coordinates of the first layer into an image of its size.
+void read_layer(x3pio_reader *reader, cv::Mat &heights)
 {
-    x3pio_layout layout = *x3pio_layout_packed(X3PIO_TYPE_FLOAT);
-    layout.row_stride = -static_cast<ptrdiff_t>(image.step);
-    return layout;
+    const x3pio_info *info = x3pio_reader_info(reader);
+    x3pio_buffers into{};
+    into.z = bottom_up<x3pio_channel>(heights);
+    const x3pio_region layer{{0, 0, 0}, {info->size[0], info->size[1], 1}};
+    check(x3pio_read(reader, X3PIO_VIEW, &layer, &into),
+          x3pio_reader_message(reader));
 }
 
 cv::Mat read_z(x3pio_reader *reader)
 {
-    const x3pio_document *document = x3pio_reader_document(reader);
-    const x3pio_dimensions size = x3pio_document_dimensions(document);
-    cv::Mat heights(static_cast<int>(size.size_y),
-                    static_cast<int>(size.size_x), CV_32F);
-    const x3pio_layout layout = bottom_up(heights);
-    check(x3pio_read_z_matrix(reader, &layout, heights.ptr(heights.rows - 1)),
-          x3pio_reader_error_message(reader));
+    const x3pio_info *info = x3pio_reader_info(reader);
+    cv::Mat heights(static_cast<int>(info->size[1]),
+                    static_cast<int>(info->size[0]), CV_32F);
+    read_layer(reader, heights);
     return heights;
 }
 
@@ -111,34 +109,26 @@ cv::Mat smooth(const cv::Mat &heights)
     return smoothed;
 }
 
-void write_z(const char *path, const x3pio_document *source,
+void write_z(const char *path, const x3pio_reader *source,
              const cv::Mat &heights)
 {
-    Document document = copy_document(source);
-    Writer writer = create_writer();
-    check(x3pio_create_file(writer.get(), path, document.get()),
-          x3pio_writer_error_message(writer.get()));
-    const x3pio_layout layout = bottom_up(heights);
-    check(x3pio_write_z_matrix(writer.get(), &layout,
-                               heights.ptr(heights.rows - 1)),
-          x3pio_writer_error_message(writer.get()));
-    check(x3pio_end_file(writer.get()),
-          x3pio_writer_error_message(writer.get()));
+    const Writer writer = create_writer(path, float_surface(source));
+    x3pio_const_buffers from{};
+    from.z = bottom_up<x3pio_const_channel>(heights);
+    check(x3pio_write(writer.get(), X3PIO_VIEW, &from, heights.total()),
+          x3pio_writer_message(writer.get()));
+    check(x3pio_finish(writer.get()), x3pio_writer_message(writer.get()));
 }
 
-cv::Mat read_into_region(const char *path)
+// Into a region of a larger image.
+cv::Mat read_into_region(x3pio_reader *reader)
 {
-    const Reader reader = open(path);
-    const x3pio_document *document = x3pio_reader_document(reader.get());
-    const x3pio_dimensions size = x3pio_document_dimensions(document);
-    const int columns = static_cast<int>(size.size_x);
-    const int rows = static_cast<int>(size.size_y);
+    const x3pio_info *info = x3pio_reader_info(reader);
+    const int columns = static_cast<int>(info->size[0]);
+    const int rows = static_cast<int>(info->size[1]);
     cv::Mat canvas = cv::Mat::zeros(rows + 100, columns + 200, CV_32F);
     cv::Mat region = canvas(cv::Rect(100, 50, columns, rows));
-    const x3pio_layout layout = bottom_up(region);
-    check(
-        x3pio_read_z_matrix(reader.get(), &layout, region.ptr(region.rows - 1)),
-        x3pio_reader_error_message(reader.get()));
+    read_layer(reader, region);
     return canvas;
 }
 
@@ -151,14 +141,12 @@ int main(int argc, char **argv)
         std::cerr << "usage: " << argv[0] << " input.x3p output.x3p\n";
         return 1;
     }
-    const char *input = argv[1];
-    const char *output = argv[2];
     try
     {
-        const Reader reader = open(input);
+        const Reader reader = open_reader(argv[1]);
         const cv::Mat smoothed = smooth(read_z(reader.get()));
-        write_z(output, x3pio_reader_document(reader.get()), smoothed);
-        read_into_region(input);
+        write_z(argv[2], reader.get(), smoothed);
+        read_into_region(reader.get());
     }
     catch (const std::exception &error)
     {

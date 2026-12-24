@@ -132,6 +132,15 @@ x3pio_status x3pio_zip_read_member(const x3pio_zip_source *source,
 /** A zip file being written. */
 typedef struct x3pio_zip_writer x3pio_zip_writer;
 
+/** How a member is compressed. */
+typedef struct x3pio_compression
+{
+    /** Stored without compression. */
+    bool store;
+    /** For deflate, 1 to 9, or -1 for the default of the library. */
+    int level;
+} x3pio_compression;
+
 /**
  * Starts a zip file on disk. An existing file is truncated.
  *

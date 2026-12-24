@@ -1,4 +1,3 @@
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <math.h>
@@ -11,9 +10,8 @@
  *
  * A zip file lists its members at its end, so a reader needs the whole file
  * before it can read any of it. The program collects the bytes in a buffer
- * first, and opens that. The points are then read in pieces, here a run along
- * u at a time, so the program needs the memory of the zip file and of one run
- * of z coordinates in metres. */
+ * first, and opens that. The points are then read row by row, so the program
+ * needs the memory of the zip file and of one row of z coordinates. */
 static unsigned char *read_all(FILE *input, size_t *size)
 {
     size_t capacity = 65536;
@@ -52,38 +50,40 @@ int main(void)
         return EXIT_FAILURE;
     }
     x3pio_reader *reader = NULL;
-    x3pio_reader_create(&reader);
-    x3pio_status status = x3pio_open_memory(reader, file, size);
+    const char *message = NULL;
+    x3pio_status status =
+        x3pio_open_memory(file, size, NULL, &reader, &message);
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s\n", x3pio_reader_error_message(reader));
-        x3pio_reader_free(reader);
+        fprintf(stderr, "%s\n", message);
         free(file);
         return EXIT_FAILURE;
     }
-    const x3pio_document *document = x3pio_reader_document(reader);
-    const x3pio_dimensions extent = x3pio_document_dimensions(document);
-    const size_t count = x3pio_document_point_count(document);
-    /* A matrix is read in whole runs along u of size_x points, a list in any
-     * number of points. */
-    const size_t piece = extent.list ? 256 : extent.size_x;
-    double *z = malloc(piece * sizeof *z);
     double lowest = INFINITY;
     double highest = -INFINITY;
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.z = (x3pio_field){z, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    for (size_t first = 0; z != NULL && first < count && status == X3PIO_OK;
-         first += piece)
+    const x3pio_info *info = x3pio_reader_info(reader);
+    double *z = malloc(info->size[0] * sizeof *z);
+    status = z != NULL ? X3PIO_OK : X3PIO_ERR_MEMORY;
+    if (status == X3PIO_OK)
     {
-        const size_t n = count - first < piece ? count - first : piece;
-        status = x3pio_read_points(reader, &into, n);
-        for (size_t i = 0; status == X3PIO_OK && i < n; ++i)
+        const x3pio_buffers into = {.z = {z, X3PIO_DOUBLE, {0}}};
+        /* A row of the matrix; a point cloud is one row. */
+        x3pio_region row = {{0, 0, 0}, {info->size[0], 1, 1}};
+        for (size_t w = 0; w < info->size[2] && status == X3PIO_OK; ++w)
         {
-            if (!isnan(z[i]))
+            for (size_t v = 0; v < info->size[1] && status == X3PIO_OK; ++v)
             {
-                lowest = fmin(lowest, z[i]);
-                highest = fmax(highest, z[i]);
+                row.first[1] = v;
+                row.first[2] = w;
+                status = x3pio_read(reader, X3PIO_VIEW, &row, &into);
+                for (size_t i = 0; status == X3PIO_OK && i < row.count[0]; ++i)
+                {
+                    if (!isnan(z[i]))
+                    {
+                        lowest = fmin(lowest, z[i]);
+                        highest = fmax(highest, z[i]);
+                    }
+                }
             }
         }
     }
@@ -93,10 +93,10 @@ int main(void)
     }
     else
     {
-        fprintf(stderr, "%s\n", x3pio_reader_error_message(reader));
+        fprintf(stderr, "%s\n", x3pio_reader_message(reader));
     }
     free(z);
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     free(file);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

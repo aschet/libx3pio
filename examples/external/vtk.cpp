@@ -1,7 +1,6 @@
 // Display an x3p file with VTK: a profile, a surface,
 // each layer of them, or a point cloud.
 
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <vtkActor.h>
@@ -38,7 +37,7 @@
 namespace
 {
 
-using Reader = std::unique_ptr<x3pio_reader, decltype(&x3pio_reader_free)>;
+using Reader = std::unique_ptr<x3pio_reader, decltype(&x3pio_reader_close)>;
 
 void check(x3pio_status status, const char *message)
 {
@@ -49,11 +48,12 @@ void check(x3pio_status status, const char *message)
     }
 }
 
-Reader create_reader()
+Reader open_reader(const char *path)
 {
-    x3pio_reader *reader = nullptr;
-    x3pio_reader_create(&reader);
-    return {reader, x3pio_reader_free};
+    x3pio_reader *opened = nullptr;
+    const char *message = nullptr;
+    check(x3pio_open_file(path, nullptr, &opened, &message), message);
+    return Reader{opened, x3pio_reader_close};
 }
 
 // A point of the program. VTK stores the coordinates of its points as three
@@ -80,42 +80,32 @@ struct Data
 };
 
 // One call reads every kind of file. The three coordinates are bound to the
-// members of the vertices: the element stride is the size of the structure.
+// members of the vertices: the stride along u is the size of the structure.
 // Where the file stores no x and y, as with incremental axes, the library
-// gives the index of the point times the increments. A point
-// that was not measured is NaN in each coordinate that the file stores, and a
-// file with absolute axes or a cloud stores all three. The points are in
-// the coordinate system of the file, which shows the part itself;
-// x3pio_transformation_apply() with the transformation of the document gives
-// the global coordinates of the machine. The file can be read in pieces of
-// points.
+// gives the index of the point times the increments. A point that was not
+// measured has a z of NaN. The points are in the view coordinate system, which
+// shows the measurement as the sensor saw it; X3PIO_GLOBAL places them by the
+// transformation of the file.
 Data read_data(x3pio_reader *reader)
 {
-    const x3pio_document *document = x3pio_reader_document(reader);
-    const x3pio_dimensions dimensions = x3pio_document_dimensions(document);
-    Data data{x3pio_document_feature(document),
-              dimensions.list ? 1 : dimensions.size_x,
-              dimensions.list ? 1 : dimensions.size_y,
-              dimensions.list ? 1 : dimensions.size_z,
-              {},
-              {}};
-    const size_t points = x3pio_document_point_count(document);
-    data.vertices.resize(points);
+    const x3pio_info *info = x3pio_reader_info(reader);
+    Data data{
+        info->feature, info->size[0], info->size[1], info->size[2], {}, {}};
+    data.vertices.resize(info->size[0] * info->size[1] * info->size[2]);
 
-    const auto stride = static_cast<ptrdiff_t>(sizeof(Vertex));
+    const auto stride = static_cast<std::ptrdiff_t>(sizeof(Vertex));
     Vertex *first = data.vertices.data();
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.x = {&first->x, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-    into.y = {&first->y, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-    into.z = {&first->z, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-    check(x3pio_read_points(reader, &into, points),
-          x3pio_reader_error_message(reader));
+    x3pio_buffers into{};
+    into.x = {&first->x, X3PIO_FLOAT, {stride}};
+    into.y = {&first->y, X3PIO_FLOAT, {stride}};
+    into.z = {&first->z, X3PIO_FLOAT, {stride}};
+    check(x3pio_read(reader, X3PIO_VIEW, nullptr, &into),
+          x3pio_reader_message(reader));
 
     // VTK cannot take a NaN in its bounds: the points not measured are marked
     // and moved to the origin.
     data.hidden.assign(data.vertices.size(), 0);
-    for (size_t i = 0; i < data.vertices.size(); ++i)
+    for (std::size_t i = 0; i < data.vertices.size(); ++i)
     {
         Vertex &vertex = data.vertices[i];
         if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y)
@@ -319,9 +309,7 @@ int main(int argc, char **argv)
     }
     try
     {
-        Reader reader = create_reader();
-        check(x3pio_open_file(reader.get(), argv[1]),
-              x3pio_reader_error_message(reader.get()));
+        const Reader reader = open_reader(argv[1]);
         Data data = read_data(reader.get());
         view(data);
     }

@@ -16,11 +16,10 @@
 #include <string.h>
 
 /* A valid file of 4 x 3 points as a set of members. */
-static void base(archive *a, x3pio_storage storage, x3pio_type z_type,
-                 bool missing)
+static void base(archive *a, bool text, x3pio_type z_type, bool missing)
 {
     file_spec spec = default_spec();
-    spec.storage = storage;
+    spec.text = text;
     spec.z_type = z_type;
     spec.missing = missing;
     create_base_archive(&spec, a);
@@ -28,12 +27,12 @@ static void base(archive *a, x3pio_storage storage, x3pio_type z_type,
 
 static void base_binary(archive *a)
 {
-    base(a, X3PIO_STORAGE_BINARY, X3PIO_TYPE_DOUBLE, false);
+    base(a, false, X3PIO_DOUBLE, false);
 }
 
 static void base_text(archive *a)
 {
-    base(a, X3PIO_STORAGE_TEXT, X3PIO_TYPE_DOUBLE, false);
+    base(a, true, X3PIO_DOUBLE, false);
 }
 
 /* Changes main.xml and writes the checksum again. */
@@ -53,42 +52,70 @@ static void replace_all(archive *a, const char *from, const char *to)
     CHECK(archive_replace(a, "main.xml", from, to));
 }
 
+/* The z coordinates in metres of a reader. */
+static x3pio_status read_z(x3pio_reader *reader, double *z)
+{
+    const x3pio_buffers into = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    return x3pio_read(reader, X3PIO_VIEW, NULL, &into);
+}
+
 /* Opens the members and reads the heights; the status of the first step that
  * fails. The heights are in z. */
-static x3pio_status try_read(archive *a, bool verify, double *z)
+static x3pio_status try_read(archive *a, double *z)
 {
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
     x3pio_status status = X3PIO_OK;
-    x3pio_reader *reader = open_archive(a, &keep, verify, &status);
+    x3pio_reader *reader = open_archive(a, &keep, &status);
     if (status == X3PIO_OK)
     {
         double local[12];
-        status =
-            x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
-                                z != NULL ? z : local);
+        status = read_z(reader, z != NULL ? z : local);
     }
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     x3pio_buffer_free(&keep);
     return status;
 }
 
-static x3pio_status try_open(archive *a, bool verify)
+static x3pio_status try_open(archive *a)
 {
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
     x3pio_status status = X3PIO_OK;
-    x3pio_reader *reader = open_archive(a, &keep, verify, &status);
-    x3pio_reader_free(reader);
+    x3pio_reader *reader = open_archive(a, &keep, &status);
+    x3pio_reader_close(reader);
     x3pio_buffer_free(&keep);
     return status;
 }
 
+/* A file whose checksum does not match is refused, unless the program asks to
+ * pass over checksums. */
+static void check_usable(archive *a)
+{
+    x3pio_buffer keep;
+    x3pio_buffer_init(&keep);
+    x3pio_status status = X3PIO_OK;
+    x3pio_reader *reader = open_archive(a, &keep, &status);
+    CHECK_STATUS(X3PIO_ERR_CHECKSUM, status);
+    CHECK(reader == NULL);
+    const x3pio_read_options lenient = {.ignore_checksum = true};
+    CHECK_OK(x3pio_open_memory(keep.data, keep.size, &lenient, &reader, NULL));
+    if (reader != NULL)
+    {
+        double z[12] = {0};
+        CHECK_OK(read_z(reader, z));
+        CHECK_NEAR(z[11], 1.2e-6, 1e-18);
+        CHECK_STATUS(X3PIO_ERR_CHECKSUM, x3pio_verify(reader));
+    }
+    x3pio_reader_close(reader);
+    x3pio_buffer_free(&keep);
+}
+
 /* Opens the members and gives the reader to the caller. */
-static x3pio_reader *open_for(archive *a, x3pio_buffer *keep, bool verify)
+static x3pio_reader *open_for(archive *a, x3pio_buffer *keep)
 {
     x3pio_status status = X3PIO_OK;
-    x3pio_reader *reader = open_archive(a, keep, verify, &status);
+    x3pio_reader *reader = open_archive(a, keep, &status);
     CHECK_OK(status);
     return reader;
 }
@@ -98,10 +125,9 @@ static void test_base_files(void)
     for (int st = 0; st < 2; ++st)
     {
         archive a = {0};
-        base(&a, st == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT,
-             X3PIO_TYPE_DOUBLE, false);
+        base(&a, st != 0, X3PIO_DOUBLE, false);
         double z[12] = {0};
-        CHECK_OK(try_read(&a, true, z));
+        CHECK_OK(try_read(&a, z));
         CHECK_NEAR(z[11], 1.2e-6, 1e-18);
         archive_free(&a);
     }
@@ -115,29 +141,26 @@ static void test_defaults(void)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    const x3pio_transformation place =
-        x3pio_document_transformation(x3pio_reader_document(r));
+    x3pio_reader *r = open_for(&a, &keep);
+    const x3pio_transformation place = x3pio_reader_info(r)->transformation;
     CHECK(place.offset[0] == 0 && place.offset[1] == 0 && place.offset[2] == 0);
-    x3pio_reader_free(r);
+    x3pio_reader_close(r);
 
     /* Empty elements. */
     replace_all(&a, "<Increment>1e-06</Increment>", "<Increment/>");
     fixed(&a);
-    r = open_for(&a, &keep, true);
+    r = open_for(&a, &keep);
     for (int c = 0; c < 3; ++c)
     {
-        CHECK(x3pio_document_axis(x3pio_reader_document(r), (x3pio_coordinate)c)
-                  .increment
-              == 1.0);
+        CHECK(x3pio_reader_info(r)->axes[c].increment == 1.0);
     }
-    x3pio_reader_free(r);
+    x3pio_reader_close(r);
     archive_free(&a);
 
     base_binary(&a);
     replace_all(&a, "<Offset>0</Offset>", "<Offset></Offset>");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
     x3pio_buffer_free(&keep);
 }
@@ -150,21 +173,21 @@ static void test_data_type(void)
     replace_all(&a, "<AxisType>I</AxisType>\n        <DataType>D</DataType>",
                 "<AxisType>I</AxisType>");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
     /* ... but not that of an absolute axis. */
     base_binary(&a);
     replace_all(&a, "<AxisType>A</AxisType>\n        <DataType>D</DataType>",
                 "<AxisType>A</AxisType>");
     fixed(&a);
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
     archive_free(&a);
     /* An incremental axis may carry any data type. */
     base_binary(&a);
     replace_first(&a, "<AxisType>I</AxisType>\n        <DataType>D",
                   "<AxisType>I</AxisType>\n        <DataType>L");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
 }
 
@@ -175,27 +198,27 @@ static void test_root_names(void)
     replace_all(&a, "p:ISO5436_2", "ISO5436_2");
     replace_first(&a, " xmlns:p=\"http://www.opengps.eu/2008/ISO5436_2\"", "");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
 
     base_binary(&a);
     replace_all(&a, "p:ISO5436_2", "x:ISO5436_2");
     replace_all(&a, "xmlns:p=", "xmlns:x=");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
 
     base_binary(&a);
     replace_all(&a, "p:ISO5436_2", "ISO5436_2");
     replace_all(&a, "xmlns:p=", "xmlns=");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
 
     base_binary(&a);
     replace_all(&a, "p:ISO5436_2", "SomethingElse");
     fixed(&a);
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
     archive_free(&a);
 }
 
@@ -208,7 +231,7 @@ static void test_unknown_and_order(void)
     replace_first(&a, "<Record3>", "<!-- note --><Record3><Mask>1 0 1</Mask>");
     replace_first(&a, "</Record4>", "</Record4><SomethingNew>1</SomethingNew>");
     fixed(&a);
-    CHECK_OK(try_read(&a, true, NULL));
+    CHECK_OK(try_read(&a, NULL));
     archive_free(&a);
 
     /* Record4 before Record1, in a file of text, where the axes are needed to
@@ -225,7 +248,7 @@ static void test_unknown_and_order(void)
     replace_first(&a, "<Record1>", head);
     /* Record3 before Record1 as well. */
     fixed(&a);
-    CHECK_OK(try_read(&a, true, NULL));
+    CHECK_OK(try_read(&a, NULL));
     archive_free(&a);
 
     /* The data before the axes: the Datum elements are checked afterwards. */
@@ -244,7 +267,7 @@ static void test_unknown_and_order(void)
     replace_first(&a, "<Record1>", moved);
     fixed(&a);
     double z[12] = {0};
-    CHECK_OK(try_read(&a, true, z));
+    CHECK_OK(try_read(&a, z));
     CHECK_NEAR(z[11], 1.2e-6, 1e-18);
     free(moved);
     x3pio_buffer_free(&record3);
@@ -265,12 +288,11 @@ static void test_byte_order_mark(void)
     fixed(&a); /* the checksum is over the bytes with the mark */
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    CHECK_STRING(x3pio_document_creator(x3pio_reader_document(r)),
+    x3pio_reader *r = open_for(&a, &keep);
+    CHECK_STRING(x3pio_reader_info(r)->metadata->creator,
                  "Jane Doe, Metrology <Lab>");
-    CHECK_STRING(x3pio_document_comment(x3pio_reader_document(r)),
-                 "A <test> & more");
-    x3pio_reader_free(r);
+    CHECK_STRING(x3pio_reader_info(r)->metadata->comment, "A <test> & more");
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
 
@@ -278,14 +300,14 @@ static void test_byte_order_mark(void)
     base_binary(&a);
     replace_all(&a, "\n", "\r\n");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
 
     /* Another declared encoding that Expat knows. */
     base_binary(&a);
     replace_first(&a, "encoding=\"UTF-8\"", "encoding=\"ISO-8859-1\"");
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
 }
 
@@ -299,14 +321,14 @@ static void test_metadata(void)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    const x3pio_document *d = x3pio_reader_document(r);
-    CHECK(x3pio_document_has_metadata(d));
-    CHECK(!x3pio_document_date(d, NULL));
-    CHECK(!x3pio_document_calibration_date(d, NULL));
-    CHECK(x3pio_document_probing_type(d) == X3PIO_PROBING_UNKNOWN);
-    CHECK_STRING(x3pio_document_model(d), "Scanner 3000");
-    x3pio_reader_free(r);
+    x3pio_reader *r = open_for(&a, &keep);
+    const x3pio_metadata *d = x3pio_reader_info(r)->metadata;
+    CHECK(d != NULL);
+    CHECK(d->date.year == 0);
+    CHECK(d->calibration_date.year == 0);
+    CHECK(d->probing == X3PIO_PROBING_UNKNOWN);
+    CHECK_STRING(d->model, "Scanner 3000");
+    x3pio_reader_close(r);
     archive_free(&a);
 
     /* A file without parts of the metadata. */
@@ -316,27 +338,27 @@ static void test_metadata(void)
     archive_strip_element(&a, "main.xml", "CalibrationDate");
     archive_strip_element(&a, "main.xml", "Creator");
     fixed(&a);
-    r = open_for(&a, &keep, true);
-    d = x3pio_reader_document(r);
-    CHECK(x3pio_document_has_metadata(d));
-    CHECK_STRING(x3pio_document_manufacturer(d), "");
-    CHECK_STRING(x3pio_document_creator(d), "");
-    CHECK(x3pio_document_probing_type(d) == X3PIO_PROBING_UNKNOWN);
-    x3pio_reader_free(r);
+    r = open_for(&a, &keep);
+    d = x3pio_reader_info(r)->metadata;
+    CHECK(d != NULL);
+    CHECK_STRING(d->manufacturer, "");
+    CHECK_STRING(d->creator, "");
+    CHECK(d->probing == X3PIO_PROBING_UNKNOWN);
+    x3pio_reader_close(r);
     archive_free(&a);
 
     base_binary(&a);
     CHECK(archive_cut(&a, "main.xml", "<Record2>", "</Record2>"));
     fixed(&a);
-    r = open_for(&a, &keep, true);
-    CHECK(!x3pio_document_has_metadata(x3pio_reader_document(r)));
-    x3pio_reader_free(r);
+    r = open_for(&a, &keep);
+    CHECK(x3pio_reader_info(r)->metadata == NULL);
+    x3pio_reader_close(r);
     archive_free(&a);
 
     base_binary(&a);
     CHECK(archive_cut(&a, "main.xml", "<Record4>", "</Record4>"));
     fixed(&a);
-    CHECK_OK(try_open(&a, true));
+    CHECK_OK(try_open(&a));
     archive_free(&a);
     x3pio_buffer_free(&keep);
 }
@@ -375,7 +397,7 @@ static void test_numbers_in_text(void)
                          "1.0000000000000001e-07"};
     rewrite_datums(&a, odd, 4);
     double z[12] = {0};
-    CHECK_OK(try_read(&a, true, z));
+    CHECK_OK(try_read(&a, z));
     CHECK(equals(z[0], 2e-6));
     CHECK(equals(z[1], 3e-7));
     CHECK(equals(z[2], 5e-7));
@@ -389,17 +411,15 @@ static void test_numbers_in_text(void)
     rewrite_datums(&a, holes, 3);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
+    x3pio_reader *r = open_for(&a, &keep);
     double metres[12];
     unsigned char flags[12];
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.z = (x3pio_field){metres, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    into.valid = (x3pio_field){flags, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-    CHECK_OK(x3pio_read_data(r, &into, 12));
+    const x3pio_buffers into = {.z = CHANNEL(metres, X3PIO_DOUBLE),
+                                .valid = CHANNEL(flags, X3PIO_UINT8)};
+    CHECK_OK(x3pio_read(r, X3PIO_VIEW, NULL, &into));
     CHECK(flags[0] == 0 && flags[1] == 0 && flags[2] == 0 && flags[3] == 1);
-    CHECK(isinf(metres[0]) || isnan(metres[0]));
-    x3pio_reader_free(r);
+    CHECK(isnan(metres[0]));
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
 }
@@ -427,10 +447,10 @@ static void test_checksum_file(void)
         base_binary(&m);
         snprintf(line, sizeof line, "%s%s%s", before[i], digest, after[i]);
         archive_put_text(&m, "md5checksum.hex", line);
-        CHECK_OK(try_open(&m, true));
+        CHECK_OK(try_open(&m));
         snprintf(line, sizeof line, "%s%s%s", before[i], upper, after[i]);
         archive_put_text(&m, "md5checksum.hex", line);
-        CHECK_OK(try_open(&m, true));
+        CHECK_OK(try_open(&m));
         archive_free(&m);
     }
     /* What cannot be read as a checksum is not checked. */
@@ -441,23 +461,21 @@ static void test_checksum_file(void)
         archive m = {0};
         base_binary(&m);
         archive_put_text(&m, "md5checksum.hex", garbage[i]);
-        CHECK_OK(try_open(&m, true));
+        CHECK_OK(try_open(&m));
         archive_free(&m);
     }
     archive missing = {0};
     base_binary(&missing);
     archive_remove(&missing, "md5checksum.hex");
-    CHECK_OK(try_open(&missing, true));
+    CHECK_OK(try_open(&missing));
     archive_free(&missing);
 
-    /* A checksum that does not match is an error, unless it is not asked for.
-     */
+    /* A checksum that does not match is reported, and the data is there. */
     archive wrong = {0};
     base_binary(&wrong);
     archive_put_text(&wrong, "md5checksum.hex",
                      "00000000000000000000000000000000 *main.xml\n");
-    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&wrong, true));
-    CHECK_OK(try_open(&wrong, false));
+    check_usable(&wrong);
     archive_free(&wrong);
 
     /* A changed main.xml no longer matches. */
@@ -470,7 +488,7 @@ static void test_checksum_file(void)
     x3pio_buffer_append_char(&more, '\n');
     archive_put(&edited, "main.xml", more.data, more.size);
     x3pio_buffer_free(&more);
-    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&edited, true));
+    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&edited));
     archive_free(&edited);
 
     /* Record4 names the file. */
@@ -482,16 +500,16 @@ static void test_checksum_file(void)
     x3pio_md5_of(main->data.data, main->data.size, digest);
     snprintf(line, sizeof line, "%s *main.xml\n", digest);
     archive_put_text(&renamed, "sum.txt", line);
-    CHECK_OK(try_open(&renamed, true));
+    CHECK_OK(try_open(&renamed));
     archive_put_text(&renamed, "sum.txt", "11111111111111111111111111111111");
-    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&renamed, true));
+    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&renamed));
     archive_free(&renamed);
 
     /* A name that leaves the container is not followed. */
     archive outside = {0};
     base_binary(&outside);
     replace_first(&outside, "md5checksum.hex", "../md5checksum.hex");
-    CHECK_OK(try_open(&outside, true));
+    CHECK_OK(try_open(&outside));
     archive_free(&outside);
     archive_free(&entries);
 }
@@ -504,26 +522,38 @@ static void test_point_checksum(void)
     data->data.data[20] = (unsigned char)~data->data.data[20];
 
     /* Opening does not read the data, reading all of it finds the damage ... */
-    CHECK_OK(try_open(&a, true));
-    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_read(&a, true, NULL));
+    CHECK_OK(try_open(&a));
+    CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_read(&a, NULL));
     /* ... and so does reading it in rows, at the last row. */
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
+    x3pio_reader *r = open_for(&a, &keep);
     double z[4];
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.z = (x3pio_field){z, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    CHECK_OK(x3pio_read_points(r, &into, 4));
-    CHECK_OK(x3pio_read_points(r, &into, 4));
-    CHECK_STATUS(X3PIO_ERR_CHECKSUM, x3pio_read_points(r, &into, 4));
-    CHECK_STRING(x3pio_reader_error_message(r),
+    const x3pio_buffers into = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    x3pio_region row = {{0, 0, 0}, {4, 1, 1}};
+    CHECK_OK(x3pio_read(r, X3PIO_VIEW, &row, &into));
+    row.first[1] = 1;
+    CHECK_OK(x3pio_read(r, X3PIO_VIEW, &row, &into));
+    row.first[1] = 2;
+    CHECK_STATUS(X3PIO_ERR_CHECKSUM, x3pio_read(r, X3PIO_VIEW, &row, &into));
+    CHECK_STRING(x3pio_reader_message(r),
                  "The checksum of the point data does not match");
-    /* An error ends the reading. */
-    CHECK_STATUS(X3PIO_ERR_STATE, x3pio_read_points(r, &into, 0));
-    x3pio_reader_free(r);
-    /* Unless it is not asked for. */
-    CHECK_OK(try_read(&a, false, NULL));
+    /* The data was delivered, and the reader goes on. */
+    CHECK_NEAR(z[3], 1.2e-6, 1e-18);
+    row.first[1] = 0;
+    CHECK_OK(x3pio_read(r, X3PIO_VIEW, &row, &into));
+    CHECK_STATUS(X3PIO_ERR_CHECKSUM, x3pio_verify(r));
+    x3pio_reader_close(r);
+    /* A reader that passes over checksums reports it only when asked to. */
+    const x3pio_read_options lenient = {.ignore_checksum = true};
+    CHECK_OK(x3pio_open_memory(keep.data, keep.size, &lenient, &r, NULL));
+    if (r != NULL)
+    {
+        double all[12];
+        CHECK_OK(read_z(r, all));
+        CHECK_STATUS(X3PIO_ERR_CHECKSUM, x3pio_verify(r));
+    }
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
 }
@@ -534,44 +564,44 @@ static void test_damaged_data_files(void)
     base_binary(&m);
     member *data = archive_find(&m, "bindata/data.bin");
     --data->data.size;
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m, false));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m));
     archive_free(&m);
 
     base_binary(&m);
     data = archive_find(&m, "bindata/data.bin");
     x3pio_buffer_append_char(&data->data, '\0');
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m, false));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m));
     archive_free(&m);
 
     base_binary(&m);
     archive_remove(&m, "bindata/data.bin");
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m));
     archive_free(&m);
 
-    base(&m, X3PIO_STORAGE_BINARY, X3PIO_TYPE_INT16, true);
+    base(&m, false, X3PIO_INT16, true);
     member *bits = archive_find(&m, "bindata/valid.bin");
     CHECK(bits != NULL);
     if (bits != NULL)
     {
         const unsigned char full = 0xFF;
         x3pio_buffer_append_char(&bits->data, (char)full);
-        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m, false));
+        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m));
     }
     archive_free(&m);
 
-    base(&m, X3PIO_STORAGE_BINARY, X3PIO_TYPE_INT16, true);
+    base(&m, false, X3PIO_INT16, true);
     bits = archive_find(&m, "bindata/valid.bin");
+    CHECK(bits != NULL);
     if (bits != NULL)
     {
         bits->data.data[0] = 0;
-        CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&m, true));
-        CHECK_OK(try_open(&m, false));
+        CHECK_STATUS(X3PIO_ERR_CHECKSUM, try_open(&m));
     }
     archive_free(&m);
 
-    base(&m, X3PIO_STORAGE_BINARY, X3PIO_TYPE_INT16, true);
+    base(&m, false, X3PIO_INT16, true);
     archive_remove(&m, "bindata/valid.bin");
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&m));
     archive_free(&m);
 }
 
@@ -589,16 +619,14 @@ static void test_infinite_value(void)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
+    x3pio_reader *r = open_for(&a, &keep);
     double z[12];
     unsigned char flags[12];
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.z = (x3pio_field){z, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    into.valid = (x3pio_field){flags, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-    CHECK_OK(x3pio_read_data(r, &into, 12));
-    CHECK(flags[3] == 0 && flags[4] == 1 && isinf(z[3]));
-    x3pio_reader_free(r);
+    const x3pio_buffers into = {.z = CHANNEL(z, X3PIO_DOUBLE),
+                                .valid = CHANNEL(flags, X3PIO_UINT8)};
+    CHECK_OK(x3pio_read(r, X3PIO_VIEW, NULL, &into));
+    CHECK(flags[3] == 0 && flags[4] == 1 && isnan(z[3]));
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
 }
@@ -614,7 +642,7 @@ static void test_links(void)
         base_binary(&a);
         replace_first(&a, "bindata/data.bin", bad[i]);
         fixed(&a);
-        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
         archive_free(&a);
     }
     archive empty = {0};
@@ -622,7 +650,7 @@ static void test_links(void)
     replace_first(&empty, "<PointDataLink>bindata/data.bin</PointDataLink>",
                   "<PointDataLink></PointDataLink>");
     fixed(&empty);
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&empty, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&empty));
     archive_free(&empty);
     /* Backslashes separate, and a leading "./" is nothing. */
     const char *good[] = {"bindata\\data.bin", "./bindata/data.bin",
@@ -633,7 +661,7 @@ static void test_links(void)
         base_binary(&a);
         replace_first(&a, "bindata/data.bin", good[i]);
         fixed(&a);
-        CHECK_OK(try_read(&a, true, NULL));
+        CHECK_OK(try_read(&a, NULL));
         archive_free(&a);
     }
     /* Another name for the data file is fine. */
@@ -644,7 +672,7 @@ static void test_links(void)
     archive_remove(&renamed, "bindata/data.bin");
     replace_first(&renamed, "bindata/data.bin", "data/points.bin");
     fixed(&renamed);
-    CHECK_OK(try_read(&renamed, true, NULL));
+    CHECK_OK(try_read(&renamed, NULL));
     archive_free(&renamed);
 }
 
@@ -663,13 +691,13 @@ static void test_containers(void)
         archive_put(&folder, name, base_a.items[i].data.data,
                     base_a.items[i].data.size);
     }
-    CHECK_OK(try_read(&folder, true, NULL));
+    CHECK_OK(try_read(&folder, NULL));
     archive_put_text(&folder, "__MACOSX/scan/._main.xml", "junk");
     archive_put_text(&folder, "scan/.DS_Store", "junk");
     archive_put_text(&folder, "scan/Thumbs.db", "junk");
     archive_put_text(&folder, "scan/desktop.ini", "junk");
     archive_put_text(&folder, "scan/._main.xml", "junk");
-    CHECK_OK(try_read(&folder, true, NULL));
+    CHECK_OK(try_read(&folder, NULL));
     archive_free(&folder);
 
     /* A folder as an entry of its own. */
@@ -680,7 +708,7 @@ static void test_containers(void)
         archive_put(&with_dirs, base_a.items[i].name, base_a.items[i].data.data,
                     base_a.items[i].data.size);
     }
-    CHECK_OK(try_read(&with_dirs, true, NULL));
+    CHECK_OK(try_read(&with_dirs, NULL));
     archive_free(&with_dirs);
 
     /* Backslashes in the names, as some Windows tools write them. */
@@ -699,7 +727,7 @@ static void test_containers(void)
         archive_put(&windows, name, base_a.items[i].data.data,
                     base_a.items[i].data.size);
     }
-    CHECK_OK(try_read(&windows, true, NULL));
+    CHECK_OK(try_read(&windows, NULL));
     archive_free(&windows);
 
     /* A main.xml in several folders is ambiguous; a deeper one is not found. */
@@ -714,7 +742,7 @@ static void test_containers(void)
         archive_put(&two, name, base_a.items[i].data.data,
                     base_a.items[i].data.size);
     }
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&two, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&two));
     archive_free(&two);
     archive deep = {0};
     for (size_t i = 0; i < base_a.count; ++i)
@@ -724,24 +752,24 @@ static void test_containers(void)
         archive_put(&deep, name, base_a.items[i].data.data,
                     base_a.items[i].data.size);
     }
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&deep, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&deep));
     archive_free(&deep);
 
     /* No main.xml, and names that are matched exactly. */
     archive none = {0};
     base_binary(&none);
     archive_remove(&none, "main.xml");
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&none, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&none));
     archive_free(&none);
     archive nothing = {0};
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&nothing, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&nothing));
     archive upper = {0};
     for (size_t i = 0; i < base_a.count; ++i)
     {
         archive_put(&upper, i == 0 ? "MAIN.XML" : base_a.items[i].name,
                     base_a.items[i].data.data, base_a.items[i].data.size);
     }
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&upper, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&upper));
     archive_free(&upper);
     archive_free(&base_a);
 }
@@ -757,21 +785,22 @@ static void test_vendor_tolerance(void)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    CHECK(x3pio_reader_vendor_file_count(r) == 1);
-    CHECK(x3pio_reader_vendor_file_member(r, 0) == NULL);
-    x3pio_reader_free(r);
-    /* ... and with the file under the slashes some tools use. */
-    archive_put_text(&a, "v/org/a.bin", "data");
-    r = open_for(&a, &keep, true);
-    CHECK(x3pio_reader_vendor_file_count(r) == 1);
-    CHECK_STRING(x3pio_reader_vendor_file_member(r, 0), "v/org/a.bin");
+    x3pio_reader *r = open_for(&a, &keep);
     unsigned char content[8];
     size_t size = 0;
-    CHECK_OK(
-        x3pio_read_member(r, "v/org/a.bin", content, sizeof content, &size));
+    CHECK(x3pio_vendor_count(r) == 1);
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_vendor_read(r, "http://v.org/a.bin", content,
+                                   sizeof content, &size));
+    x3pio_reader_close(r);
+    /* ... and with the file under the slashes some tools use. */
+    archive_put_text(&a, "v/org/a.bin", "data");
+    r = open_for(&a, &keep);
+    CHECK(x3pio_vendor_count(r) == 1);
+    CHECK_OK(x3pio_vendor_read(r, "http://v.org/a.bin", content, sizeof content,
+                               &size));
     CHECK(size == 4 && memcmp(content, "data", 4) == 0);
-    x3pio_reader_free(r);
+    x3pio_reader_close(r);
     archive_free(&a);
 
     /* An id that is no uri for a file has no file, and is not an error. */
@@ -780,11 +809,10 @@ static void test_vendor_tolerance(void)
         &a, "</Record4>",
         "</Record4>\n<VendorSpecificID>urn:vendor</VendorSpecificID>");
     fixed(&a);
-    r = open_for(&a, &keep, true);
-    CHECK(x3pio_reader_vendor_file_count(r) == 1);
-    CHECK(x3pio_reader_vendor_file_member(r, 0) == NULL);
-    CHECK_STRING(x3pio_reader_vendor_file_id(r, 0), "urn:vendor");
-    x3pio_reader_free(r);
+    r = open_for(&a, &keep);
+    CHECK(x3pio_vendor_count(r) == 1);
+    CHECK_STRING(x3pio_vendor_id(r, 0), "urn:vendor");
+    x3pio_reader_close(r);
     archive_free(&a);
 
     /* Several ids turn a file into one of Amd 1 whatever the revision says. */
@@ -794,10 +822,9 @@ static void test_vendor_tolerance(void)
                   "</Record4><VendorSpecificID>http://a.b/c</VendorSpecificID>"
                   "<VendorSpecificID>http://a.b/d</VendorSpecificID>");
     fixed(&a);
-    r = open_for(&a, &keep, true);
-    CHECK(x3pio_document_revision(x3pio_reader_document(r))
-          == X3PIO_REVISION_AMD1);
-    x3pio_reader_free(r);
+    r = open_for(&a, &keep);
+    CHECK(x3pio_reader_info(r)->revision == X3PIO_AMD1);
+    x3pio_reader_close(r);
     archive_free(&a);
 
     /* The first revision: the one vendor owns every other file. */
@@ -809,17 +836,17 @@ static void test_vendor_tolerance(void)
     fixed(&a);
     archive_put_text(&a, "photo.jpg", "jpg");
     archive_put_text(&a, "extra/settings.xml", "xml");
-    r = open_for(&a, &keep, true);
-    CHECK(x3pio_document_revision(x3pio_reader_document(r))
-          == X3PIO_REVISION_2017);
-    CHECK(x3pio_reader_vendor_file_count(r) == 2);
-    for (size_t i = 0; i < 2; ++i)
+    r = open_for(&a, &keep);
+    CHECK(x3pio_reader_info(r)->revision == X3PIO_2017);
+    /* The vendor, then its files. */
+    CHECK(x3pio_vendor_count(r) == 3);
+    CHECK_STRING(x3pio_vendor_id(r, 0), "http://a.b/c");
+    for (size_t i = 1; i < 3; ++i)
     {
         /* Every file has an identifier of its own: the vendor and the name. */
-        CHECK(strncmp(x3pio_reader_vendor_file_id(r, i), "http://a.b/c/", 13)
-              == 0);
+        CHECK(strncmp(x3pio_vendor_id(r, i), "http://a.b/c/", 13) == 0);
     }
-    x3pio_reader_free(r);
+    x3pio_reader_close(r);
     archive_free(&a);
     x3pio_buffer_free(&keep);
 }
@@ -832,10 +859,9 @@ static x3pio_revision revision_of(const char *text)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    const x3pio_revision revision =
-        x3pio_document_revision(x3pio_reader_document(r));
-    x3pio_reader_free(r);
+    x3pio_reader *r = open_for(&a, &keep);
+    const x3pio_revision revision = x3pio_reader_info(r)->revision;
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
     return revision;
@@ -843,16 +869,16 @@ static x3pio_revision revision_of(const char *text)
 
 static void test_revision_text(void)
 {
-    CHECK(revision_of("ISO25178-72:2017/DAM1") == X3PIO_REVISION_AMD1);
+    CHECK(revision_of("ISO25178-72:2017/DAM1") == X3PIO_AMD1);
     CHECK(revision_of("ISO25178\xE2\x80\x91"
                       "72:2017/DAM1")
-          == X3PIO_REVISION_AMD1);
+          == X3PIO_AMD1);
     CHECK(revision_of("ISO25178\xE2\x88\x92"
                       "72:2017/DAM1")
-          == X3PIO_REVISION_AMD1);
-    CHECK(revision_of("  ISO25178-72:2017/DAM1\n") == X3PIO_REVISION_AMD1);
-    CHECK(revision_of("ISO5436 - 2000") == X3PIO_REVISION_2017);
-    CHECK(revision_of("ISO5436 \xE2\x80\x93 2000") == X3PIO_REVISION_2017);
+          == X3PIO_AMD1);
+    CHECK(revision_of("  ISO25178-72:2017/DAM1\n") == X3PIO_AMD1);
+    CHECK(revision_of("ISO5436 - 2000") == X3PIO_2017);
+    CHECK(revision_of("ISO5436 \xE2\x80\x93 2000") == X3PIO_2017);
     /* A revision that is not known may store its data differently. */
     for (size_t k = 0; k < 3; ++k)
     {
@@ -862,7 +888,7 @@ static void test_revision_text(void)
         base_binary(&u);
         replace_first(&u, "ISO25178-72:2017/DAM1", unknown[k]);
         fixed(&u);
-        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&u, true));
+        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&u));
         archive_free(&u);
     }
     archive a = {0};
@@ -871,10 +897,9 @@ static void test_revision_text(void)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    CHECK(x3pio_document_revision(x3pio_reader_document(r))
-          == X3PIO_REVISION_2017);
-    x3pio_reader_free(r);
+    x3pio_reader *r = open_for(&a, &keep);
+    CHECK(x3pio_reader_info(r)->revision == X3PIO_2017);
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
 }
@@ -893,11 +918,9 @@ static void test_rotation(void)
     fixed(&a);
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(&a, &keep, true);
-    const x3pio_transformation placed =
-        x3pio_document_transformation(x3pio_reader_document(r));
-    CHECK(placed.rotation[0] == 1.0);
-    x3pio_reader_free(r);
+    x3pio_reader *r = open_for(&a, &keep);
+    CHECK(x3pio_reader_info(r)->transformation.rotation[0] == 1.0);
+    x3pio_reader_close(r);
     archive_free(&a);
 
     const char *beyond[] = {"1.5", "-2"};
@@ -907,14 +930,14 @@ static void test_rotation(void)
         snprintf(text, sizeof text, "%s%s%s", head, beyond[i], tail);
         replace_first(&a, "</Axes>", text);
         fixed(&a);
-        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
         archive_free(&a);
     }
     /* A rotation that is not complete. */
     base_binary(&a);
     replace_first(&a, "</Axes>", "<Rotation><r11>1</r11></Rotation></Axes>");
     fixed(&a);
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
     archive_free(&a);
     /* The rotation is also found where some files put it, in Record1. */
     base_binary(&a);
@@ -924,11 +947,9 @@ static void test_rotation(void)
         "<r23>-1</r23><r31>0</r31><r32>1</r32><r33>0</r33></Rotation></"
         "Record1>");
     fixed(&a);
-    r = open_for(&a, &keep, true);
-    const x3pio_transformation place =
-        x3pio_document_transformation(x3pio_reader_document(r));
-    CHECK(x3pio_transformation_has_rotation(&place));
-    x3pio_reader_free(r);
+    r = open_for(&a, &keep);
+    CHECK(x3pio_reader_info(r)->transformation.rotation[5] == -1.0);
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     archive_free(&a);
 }
@@ -937,10 +958,9 @@ static x3pio_feature feature_of(archive *a)
 {
     x3pio_buffer keep;
     x3pio_buffer_init(&keep);
-    x3pio_reader *r = open_for(a, &keep, true);
-    const x3pio_feature feature =
-        x3pio_document_feature(x3pio_reader_document(r));
-    x3pio_reader_free(r);
+    x3pio_reader *r = open_for(a, &keep);
+    const x3pio_feature feature = x3pio_reader_info(r)->feature;
+    x3pio_reader_close(r);
     x3pio_buffer_free(&keep);
     return feature;
 }
@@ -965,27 +985,20 @@ static void test_feature_type(void)
     archive_free(&a);
 
     /* A cloud keeps its feature type whatever the file says. */
-    x3pio_document *doc = NULL;
-    CHECK_OK(x3pio_document_create(&doc));
-    CHECK_OK(
-        x3pio_document_set_feature_point_cloud(doc, 3, X3PIO_TYPE_DOUBLE, 1.0));
+    const x3pio_info info = x3pio_point_cloud(3, X3PIO_DOUBLE);
     x3pio_writer *writer = NULL;
-    CHECK_OK(x3pio_writer_create(&writer));
     x3pio_buffer bytes;
     x3pio_buffer_init(&bytes);
-    CHECK_OK(create_in_buffer(writer, doc, &bytes));
+    CHECK_OK(x3pio_create_memory_into(&info, NULL, &bytes, &writer));
     const double x[3] = {1, 2, 3};
     const double y[3] = {4, 5, 6};
     const double z[3] = {7, 8, 9};
-    x3pio_const_fields from;
-    x3pio_const_fields_init(&from);
-    from.x = (x3pio_const_field){x, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    from.y = (x3pio_const_field){y, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    from.z = (x3pio_const_field){z, *x3pio_layout_packed(X3PIO_TYPE_DOUBLE)};
-    CHECK_OK(x3pio_write_points(writer, &from, 3));
-    CHECK_OK(x3pio_end_file(writer));
-    x3pio_writer_free(writer);
-    x3pio_document_free(doc);
+    const x3pio_const_buffers from = {.x = CHANNEL(x, X3PIO_DOUBLE),
+                                      .y = CHANNEL(y, X3PIO_DOUBLE),
+                                      .z = CHANNEL(z, X3PIO_DOUBLE)};
+    CHECK_OK(x3pio_write(writer, X3PIO_VIEW, &from, 3));
+    CHECK_OK(x3pio_finish(writer));
+    x3pio_writer_close(writer);
     CHECK(archive_unzip(&a, bytes.data, bytes.size));
     replace_first(&a, "<FeatureType>PCL", "<FeatureType>SUR");
     fixed(&a);
@@ -995,7 +1008,7 @@ static void test_feature_type(void)
     CHECK(archive_unzip(&a, bytes.data, bytes.size));
     replace_first(&a, "<AxisType>A</AxisType>", "<AxisType>I</AxisType>");
     fixed(&a);
-    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+    CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
     archive_free(&a);
     x3pio_buffer_free(&bytes);
 }
@@ -1007,11 +1020,10 @@ static void refuse_with(change fn, const char *what)
     for (int st = 0; st < 2; ++st)
     {
         archive a = {0};
-        base(&a, st == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT,
-             X3PIO_TYPE_DOUBLE, false);
+        base(&a, st != 0, X3PIO_DOUBLE, false);
         fn(&a);
         fixed(&a);
-        const x3pio_status status = try_open(&a, true);
+        const x3pio_status status = try_open(&a);
         CHECK(status == X3PIO_ERR_FORMAT);
         if (status != X3PIO_ERR_FORMAT)
         {
@@ -1228,7 +1240,7 @@ static void test_text_data(void)
         base_text(&a);
         items[i].fn(&a);
         fixed(&a);
-        const x3pio_status status = try_open(&a, true);
+        const x3pio_status status = try_open(&a);
         CHECK(status == X3PIO_ERR_FORMAT);
         if (status != X3PIO_ERR_FORMAT)
         {
@@ -1241,10 +1253,10 @@ static void test_text_data(void)
     for (size_t i = 0; i < 4; ++i)
     {
         archive a = {0};
-        base(&a, X3PIO_STORAGE_TEXT, X3PIO_TYPE_INT16, false);
+        base(&a, true, X3PIO_INT16, false);
         const char *texts[1] = {bad[i]};
         rewrite_datums(&a, texts, 1);
-        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a, true));
+        CHECK_STATUS(X3PIO_ERR_FORMAT, try_open(&a));
         archive_free(&a);
     }
 }
@@ -1257,7 +1269,7 @@ static void test_doctype(void)
     replace_first(&a, "<p:ISO5436_2",
                   "<!DOCTYPE p:ISO5436_2 [<!-- nothing -->]><p:ISO5436_2");
     fixed(&a);
-    CHECK_OK(try_read(&a, true, NULL));
+    CHECK_OK(try_read(&a, NULL));
     archive_free(&a);
 }
 
@@ -1272,11 +1284,10 @@ static void test_damaged_zip(void)
     for (size_t length = 0; length < bytes.size; length += 7)
     {
         x3pio_reader *reader = NULL;
-        CHECK_OK(x3pio_reader_create(&reader));
         const x3pio_status status =
-            x3pio_open_memory(reader, bytes.data, length);
+            x3pio_open_memory(bytes.data, length, NULL, &reader, NULL);
         CHECK(status == X3PIO_ERR_FORMAT || status == X3PIO_OK);
-        x3pio_reader_free(reader);
+        x3pio_reader_close(reader);
     }
     for (int round = 0; round < 400; ++round)
     {
@@ -1290,16 +1301,23 @@ static void test_damaged_zip(void)
                 (unsigned char)(1U << ((state >> 20U) % 8U));
         }
         x3pio_reader *reader = NULL;
-        CHECK_OK(x3pio_reader_create(&reader));
-        const x3pio_status status =
-            x3pio_open_memory(reader, damaged.data, damaged.size);
-        if (status == X3PIO_OK)
+        x3pio_status status =
+            x3pio_open_memory(damaged.data, damaged.size, NULL, &reader, NULL);
+        CHECK((status == X3PIO_OK) == (reader != NULL));
+        if (status == X3PIO_ERR_CHECKSUM)
         {
-            double z[12];
-            (void)x3pio_read_z_matrix(
-                reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z);
+            const x3pio_read_options lenient = {.ignore_checksum = true};
+            status = x3pio_open_memory(damaged.data, damaged.size, &lenient,
+                                       &reader, NULL);
+            CHECK_OK(status);
         }
-        x3pio_reader_free(reader);
+        const x3pio_info *info = x3pio_reader_info(reader);
+        if (info != NULL && points_of(info) <= 1000)
+        {
+            double z[1000];
+            (void)read_z(reader, z);
+        }
+        x3pio_reader_close(reader);
         x3pio_buffer_free(&damaged);
     }
     /* A zip file that is not an x3p file. */
@@ -1309,10 +1327,10 @@ static void test_damaged_zip(void)
     x3pio_buffer_init(&other);
     CHECK(archive_zip(&a, &other));
     x3pio_reader *reader = NULL;
-    CHECK_OK(x3pio_reader_create(&reader));
-    CHECK_STATUS(X3PIO_ERR_FORMAT,
-                 x3pio_open_memory(reader, other.data, other.size));
-    x3pio_reader_free(reader);
+    const char *message = NULL;
+    CHECK_STATUS(X3PIO_ERR_FORMAT, x3pio_open_memory(other.data, other.size,
+                                                     NULL, &reader, &message));
+    CHECK(reader == NULL && message[0] != '\0');
     x3pio_buffer_free(&other);
     archive_free(&a);
     x3pio_buffer_free(&bytes);

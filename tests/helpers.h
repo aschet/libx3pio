@@ -76,15 +76,18 @@ unsigned char *read_test_file(const char *relative, size_t *size);
 /* The path of a file of the test data. */
 const char *test_path(const char *relative);
 
+/* A channel over a packed array, to read into or to write from. */
+#define CHANNEL(data, type) {(data), (type), {0, 0, 0}}
+
 /* How a file is created. */
 typedef struct file_spec
 {
     x3pio_revision revision;
-    x3pio_storage storage;
+    bool text;
     x3pio_type z_type;
     bool missing;
     bool metadata;
-    x3pio_compression compression;
+    int compression_level;
 } file_spec;
 
 /* A valid file of 4 x 3 points in memory: the heights 1e-7 * (i + 1), with
@@ -97,18 +100,23 @@ void create_base_archive(const file_spec *spec, archive *a);
 /* The defaults of a file spec. */
 file_spec default_spec(void);
 
+/* The metadata of a base file; the revision of 2017 needs the calibration
+ * date. */
+x3pio_metadata base_metadata(x3pio_revision revision);
+
 /* Opens a reader on the members; the zip file is kept in the buffer, which
  * has to outlive the reader. */
-x3pio_reader *open_archive(const archive *a, x3pio_buffer *keep, bool verify,
+x3pio_reader *open_archive(const archive *a, x3pio_buffer *keep,
                            x3pio_status *status);
 
-/* Reads the heights of a reader in metres; the array is released with free. */
+/* Opens a file in memory, which has to open without a failure. */
+x3pio_reader *open_bytes(const x3pio_buffer *bytes);
+
+/* The z coordinates of a reader in metres; the array is released with free. */
 double *read_heights_of(x3pio_reader *reader);
 
-/* Starts a writer in memory on a buffer of the test; the file is in the buffer
- * when the writer has ended it, and the buffer outlives the writer. */
-x3pio_status create_in_buffer(x3pio_writer *writer, const x3pio_document *doc,
-                              x3pio_buffer *out);
+/* The number of points of a description. */
+size_t points_of(const x3pio_info *info);
 
 /* Reads a whole file of the disk into a buffer; false if it cannot. */
 bool read_whole_file(const char *path, x3pio_buffer *out);

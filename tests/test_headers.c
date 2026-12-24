@@ -20,9 +20,8 @@ static const char *const allowed[] = {"stdbool.h", "stddef.h", "stdint.h",
                                       "limits.h",  "wchar.h"};
 static const char *const forbidden[] = {"mz_",     "mz.h", "expat", "XML_",
                                         "minizip", "zlib", "libxml"};
-static const char *const headers[] = {"convert.h", "document.h", "file.h",
-                                      "layout.h",  "reader.h",   "types.h",
-                                      "writer.h",  "x3pio.h"};
+static const char *const headers[] = {"convert.h", "reader.h", "transform.h",
+                                      "types.h",   "writer.h", "x3pio.h"};
 
 static void check_header(const char *name)
 {

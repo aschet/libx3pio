@@ -153,15 +153,15 @@ static void test_locale(void)
 static void check_parsed(const char *text, int y, int mo, int d, int h, int mi,
                          int s, int us, bool has_offset, int offset)
 {
-    x3pio_timestamp t;
-    CHECK(x3pio_timestamp_parse(text, &t));
+    x3pio_time t;
+    CHECK(x3pio_time_parse(text, &t));
     CHECK(t.year == y && t.month == mo && t.day == d && t.hour == h
           && t.minute == mi && t.second == s && t.microsecond == us);
     CHECK(t.has_offset == has_offset);
     CHECK(!has_offset || t.utc_offset_minutes == offset);
 }
 
-static void test_timestamp_text(void)
+static void test_time_text(void)
 {
     check_parsed("2026-03-04T12:30:15", 2026, 3, 4, 12, 30, 15, 0, false, 0);
     check_parsed("2026-03-04T12:30:15.5", 2026, 3, 4, 12, 30, 15, 500000, false,
@@ -173,58 +173,50 @@ static void test_timestamp_text(void)
     check_parsed("2026-03-04T12:30:15.001-05:30", 2026, 3, 4, 12, 30, 15, 1000,
                  true, -330);
     check_parsed("2024-02-29T00:00:00", 2024, 2, 29, 0, 0, 0, 0, false, 0);
-    check_parsed("0000-01-01T00:00:00", 0, 1, 1, 0, 0, 0, 0, false, 0);
+    check_parsed("0001-01-01T00:00:00", 1, 1, 1, 0, 0, 0, 0, false, 0);
 
-    const char *bad[] = {"",
-                         "N/A",
-                         "Date of Calibration",
-                         "2026-03-04",
-                         "2026-03-04 12:30:15",
-                         "2026-13-04T12:30:15",
-                         "2026-02-30T12:30:15",
-                         "2025-02-29T12:30:15",
-                         "2026-03-04T24:30:15",
-                         "2026-03-04T12:60:15",
-                         "2026-03-04T12:30:60",
-                         "2026-03-04T12:30:15.",
-                         "2026-03-04T12:30:15+15:00",
-                         "2026-03-04T12:30:15+01:60",
-                         "2026-03-04T12:30:15+0100",
-                         "2026-03-04T12:30:15Z extra",
-                         "26-03-04T12:30:15"};
+    const char *bad[] = {
+        "", "N/A", "Date of Calibration", "2026-03-04", "2026-03-04 12:30:15",
+        "2026-13-04T12:30:15", "2026-02-30T12:30:15", "2025-02-29T12:30:15",
+        "2026-03-04T24:30:15", "2026-03-04T12:60:15", "2026-03-04T12:30:60",
+        "2026-03-04T12:30:15.", "2026-03-04T12:30:15+15:00",
+        "2026-03-04T12:30:15+01:60", "2026-03-04T12:30:15+0100",
+        "2026-03-04T12:30:15Z extra", "26-03-04T12:30:15",
+        /* The year 0 says that there is no date. */
+        "0000-01-01T00:00:00"};
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; ++i)
     {
-        x3pio_timestamp t;
-        CHECK(!x3pio_timestamp_parse(bad[i], &t));
+        x3pio_time t;
+        CHECK(!x3pio_time_parse(bad[i], &t));
     }
 
     char text[64];
-    x3pio_timestamp t = {2026, 3, 4, 12, 30, 15, 500000, true, 60};
-    const size_t written = x3pio_timestamp_format(&t, text, sizeof text);
+    x3pio_time t = {2026, 3, 4, 12, 30, 15, 500000, true, 60};
+    const size_t written = x3pio_time_format(&t, text, sizeof text);
     CHECK(written == strlen(text));
     CHECK_STRING(text, "2026-03-04T12:30:15.5+01:00");
-    t = (x3pio_timestamp){2026, 3, 4, 1, 2, 3, 0, false, 0};
-    x3pio_timestamp_format(&t, text, sizeof text);
+    t = (x3pio_time){2026, 3, 4, 1, 2, 3, 0, false, 0};
+    x3pio_time_format(&t, text, sizeof text);
     CHECK_STRING(text, "2026-03-04T01:02:03.0");
-    t = (x3pio_timestamp){12, 3, 4, 1, 2, 3, 120, true, -90};
-    x3pio_timestamp_format(&t, text, sizeof text);
+    t = (x3pio_time){12, 3, 4, 1, 2, 3, 120, true, -90};
+    x3pio_time_format(&t, text, sizeof text);
     CHECK_STRING(text, "0012-03-04T01:02:03.00012-01:30");
     t.month = 13;
-    CHECK(x3pio_timestamp_format(&t, text, sizeof text) == 0);
-    CHECK(x3pio_timestamp_format(&t, NULL, 0) == 0);
+    CHECK(x3pio_time_format(&t, text, sizeof text) == 0);
+    CHECK(x3pio_time_format(&t, NULL, 0) == 0);
 
     /* A text that is cut off reports the length it needs. */
-    t = (x3pio_timestamp){2026, 3, 4, 12, 30, 15, 500000, true, 60};
-    CHECK(x3pio_timestamp_format(&t, text, 8) == 27);
+    t = (x3pio_time){2026, 3, 4, 12, 30, 15, 500000, true, 60};
+    CHECK(x3pio_time_format(&t, text, 8) == 27);
     CHECK(strlen(text) == 7);
 
     /* Formatted timestamps read back. */
     for (int us = 0; us < 1000000; us += 12345)
     {
-        t = (x3pio_timestamp){1999, 12, 31, 23, 59, 59, us, us % 2 == 0, 540};
-        x3pio_timestamp_format(&t, text, sizeof text);
-        x3pio_timestamp back;
-        CHECK(x3pio_timestamp_parse(text, &back));
+        t = (x3pio_time){1999, 12, 31, 23, 59, 59, us, us % 2 == 0, 540};
+        x3pio_time_format(&t, text, sizeof text);
+        x3pio_time back;
+        CHECK(x3pio_time_parse(text, &back));
         CHECK(back.has_offset == t.has_offset
               && (!t.has_offset
                   || back.utc_offset_minutes == t.utc_offset_minutes));
@@ -232,71 +224,12 @@ static void test_timestamp_text(void)
     }
 }
 
-static void test_timestamp_time(void)
+static void test_time_now(void)
 {
-    time_t utc = 0;
-    x3pio_timestamp t = {1970, 1, 1, 0, 0, 0, 0, true, 0};
-    CHECK_OK(x3pio_timestamp_to_time(&t, 0, &utc));
-    CHECK(utc == 0);
-    t = (x3pio_timestamp){1970, 1, 1, 1, 0, 0, 0, true, 60};
-    CHECK_OK(x3pio_timestamp_to_time(&t, 0, &utc));
-    CHECK(utc == 0);
-    t = (x3pio_timestamp){2026, 3, 4, 12, 30, 15, 999999, true, 60};
-    CHECK_OK(x3pio_timestamp_to_time(&t, 0, &utc));
-    CHECK((long long)utc == 1772623815LL);
-    /* A timestamp without a zone takes the assumed one. */
-    t.has_offset = false;
-    CHECK_OK(x3pio_timestamp_to_time(&t, 120, &utc));
-    CHECK((long long)utc == 1772623815LL - 3600);
-    CHECK_OK(x3pio_timestamp_to_time(&t, 0, &utc));
-    CHECK((long long)utc == 1772623815LL + 3600);
-
-    x3pio_timestamp back;
-    CHECK_OK(x3pio_timestamp_from_time((time_t)1772623815LL, 60, &back));
-    CHECK(back.year == 2026 && back.month == 3 && back.day == 4
-          && back.hour == 12 && back.minute == 30 && back.second == 15);
-    CHECK(back.has_offset && back.utc_offset_minutes == 60);
-    CHECK_OK(x3pio_timestamp_from_time(0, -300, &back));
-    CHECK(back.year == 1969 && back.month == 12 && back.day == 31
-          && back.hour == 19);
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_timestamp_from_time(0, 900, &back));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_timestamp_from_time(0, 0, NULL));
-
-    /* Every day of several years converts both ways. */
-    for (int day = -800; day <= 800; ++day)
-    {
-        const time_t seconds = (time_t)day * 86400 + 3661;
-        CHECK_OK(x3pio_timestamp_from_time(seconds, 0, &back));
-        time_t again = 0;
-        CHECK_OK(x3pio_timestamp_to_time(&back, 0, &again));
-        CHECK(again == seconds);
-    }
-    for (int year = 0; year <= 9999; year += 37)
-    {
-        t = (x3pio_timestamp){year, 2, 28, 23, 59, 58, 0, true, 0};
-        time_t seconds = 0;
-        const x3pio_status status = x3pio_timestamp_to_time(&t, 0, &seconds);
-        if (status == X3PIO_OK)
-        {
-            CHECK_OK(x3pio_timestamp_from_time(seconds, 0, &back));
-            CHECK(back.year == year && back.month == 2 && back.day == 28);
-        }
-        else
-        {
-            CHECK(status == X3PIO_ERR_RANGE);
-        }
-    }
-    t = (x3pio_timestamp){2026, 2, 30, 0, 0, 0, 0, false, 0};
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_timestamp_to_time(&t, 0, &utc));
-
-    /* The clock gives a plausible date. */
-    x3pio_timestamp now;
-    CHECK_OK(x3pio_timestamp_now(&now));
+    x3pio_time now;
+    CHECK_OK(x3pio_time_now(&now));
     CHECK(now.year >= 2026 && now.has_offset);
-    CHECK(x3pio_timestamp_valid(&now));
-    time_t from_clock = 0;
-    CHECK_OK(x3pio_timestamp_to_time(&now, 0, &from_clock));
-    CHECK(llabs((long long)from_clock - (long long)time(NULL)) < 5);
+    CHECK(x3pio_time_valid(&now));
 }
 
 static void test_utf8(void)
@@ -317,8 +250,8 @@ int main(void)
     test_parse();
     test_format();
     test_locale();
-    test_timestamp_text();
-    test_timestamp_time();
+    test_time_text();
+    test_time_now();
     test_utf8();
     return finish_tests();
 }

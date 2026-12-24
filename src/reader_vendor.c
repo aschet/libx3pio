@@ -70,12 +70,12 @@ static x3pio_status existing_member(x3pio_reader *reader, const char *name,
 
 x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
 {
-    const x3pio_document *d = reader->document;
+    const x3pio_description *d = &reader->description;
     if (d->vendor_count == 0)
     {
         return X3PIO_OK;
     }
-    if (d->revision == X3PIO_REVISION_AMD1)
+    if (d->info.revision == X3PIO_AMD1)
     {
         for (size_t i = 0; i < d->vendor_count; ++i)
         {
@@ -131,6 +131,13 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
                 x3pio_fail(&reader->message, X3PIO_ERR_MEMORY, "Out of memory");
         }
     }
+    /* The vendor is listed first, so that a program that copies the files in
+     * this order keeps it. */
+    if (status == X3PIO_OK && !add_vendor(reader, d->vendor_ids[0], NULL))
+    {
+        status =
+            x3pio_fail(&reader->message, X3PIO_ERR_MEMORY, "Out of memory");
+    }
     const size_t prefix_size = strlen(reader->index.prefix);
     for (size_t i = 0; i < reader->index.count && status == X3PIO_OK; ++i)
     {
@@ -181,13 +188,12 @@ x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader)
     return status;
 }
 
-size_t x3pio_reader_vendor_file_count(const x3pio_reader *reader)
+size_t x3pio_vendor_count(const x3pio_reader *reader)
 {
     return reader != NULL ? reader->vendor_count : 0;
 }
 
-const char *x3pio_reader_vendor_file_id(const x3pio_reader *reader,
-                                        size_t index)
+const char *x3pio_vendor_id(const x3pio_reader *reader, size_t index)
 {
     if (reader == NULL || index >= reader->vendor_count)
     {
@@ -196,49 +202,13 @@ const char *x3pio_reader_vendor_file_id(const x3pio_reader *reader,
     return reader->vendors[index].id;
 }
 
-const char *x3pio_reader_vendor_file_member(const x3pio_reader *reader,
-                                            size_t index)
+/* Reads a member, whose normalized name is known, into a buffer. */
+static x3pio_status read_member(x3pio_reader *reader, const char *member,
+                                void *buffer, size_t capacity, size_t *size)
 {
-    if (reader == NULL || index >= reader->vendor_count)
-    {
-        return NULL;
-    }
-    return reader->vendors[index].member;
-}
-
-x3pio_status x3pio_read_member(x3pio_reader *reader, const char *member,
-                               void *buffer, size_t capacity, size_t *size)
-{
-    if (reader == NULL || member == NULL || size == NULL
-        || (buffer == NULL && capacity != 0))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (!reader->opened)
-    {
-        return x3pio_fail(&reader->message, X3PIO_ERR_STATE, "No file is open");
-    }
-    char *path = NULL;
-    x3pio_status status = x3pio_member_path(member, strlen(member), &path);
-    if (status == X3PIO_ERR_MEMORY)
-    {
-        return x3pio_fail(&reader->message, status, "Out of memory");
-    }
-    if (status != X3PIO_OK)
-    {
-        return x3pio_fail(
-            &reader->message, X3PIO_ERR_ARGUMENT,
-            "The name does not point to a member of the container");
-    }
-    const char *stored = x3pio_member_index_find(&reader->index, path);
-    free(path);
-    if (stored == NULL)
-    {
-        return x3pio_fail(&reader->message, X3PIO_ERR_IO,
-                          "The container has no such member");
-    }
+    const char *stored = x3pio_member_index_find(&reader->index, member);
     x3pio_zip_entry *entry = NULL;
-    status =
+    x3pio_status status =
         x3pio_zip_entry_open(&reader->source, stored, &entry, &reader->message);
     if (status != X3PIO_OK)
     {
@@ -292,17 +262,13 @@ x3pio_status x3pio_read_member(x3pio_reader *reader, const char *member,
     return status;
 }
 
-x3pio_status x3pio_read_vendor_file(x3pio_reader *reader, const char *id,
-                                    void *buffer, size_t capacity, size_t *size)
+x3pio_status x3pio_vendor_read(x3pio_reader *reader, const char *id,
+                               void *buffer, size_t capacity, size_t *size)
 {
     if (reader == NULL || id == NULL || size == NULL
         || (buffer == NULL && capacity != 0))
     {
         return X3PIO_ERR_ARGUMENT;
-    }
-    if (!reader->opened)
-    {
-        return x3pio_fail(&reader->message, X3PIO_ERR_STATE, "No file is open");
     }
     for (size_t i = 0; i < reader->vendor_count; ++i)
     {
@@ -315,39 +281,9 @@ x3pio_status x3pio_read_vendor_file(x3pio_reader *reader, const char *id,
             return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
                               "The vendor id names no file of the container");
         }
-        return x3pio_read_member(reader, reader->vendors[i].member, buffer,
-                                 capacity, size);
+        return read_member(reader, reader->vendors[i].member, buffer, capacity,
+                           size);
     }
     return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
-                      "The file does not register that vendor id");
-}
-
-x3pio_status x3pio_reader_find_vendor_file(x3pio_reader *reader,
-                                           const char *prefix, size_t first,
-                                           size_t *index)
-{
-    if (reader == NULL || prefix == NULL || index == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (!reader->opened)
-    {
-        return x3pio_fail(&reader->message, X3PIO_ERR_STATE, "No file is open");
-    }
-    if (!x3pio_vendor_prefix_valid(prefix))
-    {
-        return x3pio_fail(&reader->message, X3PIO_ERR_ARGUMENT,
-                          "The prefix is not a URI of a domain name with an "
-                          "optional path");
-    }
-    *index = reader->vendor_count;
-    for (size_t i = first; i < reader->vendor_count; ++i)
-    {
-        if (x3pio_vendor_below(prefix, reader->vendors[i].id))
-        {
-            *index = i;
-            break;
-        }
-    }
-    return X3PIO_OK;
+                      "The file has no such vendor id");
 }

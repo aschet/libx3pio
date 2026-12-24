@@ -9,8 +9,8 @@
  * @brief Dates and times of the metadata.
  *
  * The calendar is computed here, with no function of the C library that has a
- * time zone or a result that threads share. Only x3pio_timestamp_now() asks the
- * C library for the zone of the machine.
+ * time zone or a result that threads share. Only x3pio_time_now() asks the C
+ * library for the zone of the machine.
  */
 
 #ifndef _WIN32
@@ -83,37 +83,9 @@ static int64_t days_from_civil(int64_t year, unsigned month, unsigned day)
     return days;
 }
 
-/* The date of a day count since 1970-01-01. */
-static void civil_from_days(int64_t days, int64_t *year, unsigned *month,
-                            unsigned *day)
+bool x3pio_time_valid(const x3pio_time *t)
 {
-    const int64_t since_zero = days + YEAR_ZERO_TO_EPOCH;
-    /* The mean length of a year gives the year, or one off. */
-    int64_t guess =
-        floor_div(since_zero * YEARS_PER_400_YEARS, DAYS_PER_400_YEARS);
-    while (days_before_year(guess) > since_zero)
-    {
-        --guess;
-    }
-    while (days_before_year(guess + 1) <= since_zero)
-    {
-        ++guess;
-    }
-    int64_t left = since_zero - days_before_year(guess);
-    unsigned count = 1;
-    while (left >= days_in_month(guess, count))
-    {
-        left -= days_in_month(guess, count);
-        ++count;
-    }
-    *year = guess;
-    *month = count;
-    *day = (unsigned)left + 1;
-}
-
-bool x3pio_timestamp_valid(const x3pio_timestamp *t)
-{
-    if (t == NULL || t->year < 0 || t->year > MAX_YEAR || t->month < 1
+    if (t == NULL || t->year < 1 || t->year > MAX_YEAR || t->month < 1
         || t->month > MONTHS_PER_YEAR || t->day < 1
         || (unsigned)t->day > days_in_month(t->year, (unsigned)t->month)
         || t->hour < 0 || t->hour >= HOURS_PER_DAY || t->minute < 0
@@ -128,70 +100,16 @@ bool x3pio_timestamp_valid(const x3pio_timestamp *t)
                && t->utc_offset_minutes <= MAX_OFFSET_MINUTES);
 }
 
-/* Seconds as a time_t, if the type has room for them: a time_t of 32 bits ends
- * in the year 2038, and a date beyond it must not wrap into another one. */
-static bool seconds_to_time(int64_t seconds, time_t *out)
+/* The seconds since 1970 of the wall clock of a valid date, as if it were in
+ * UTC. */
+static int64_t wall_seconds(const x3pio_time *timestamp)
 {
-    const time_t converted = (time_t)seconds;
-    if ((int64_t)converted != seconds)
-    {
-        return false;
-    }
-    *out = converted;
-    return true;
-}
-
-x3pio_status x3pio_timestamp_to_time(const x3pio_timestamp *timestamp,
-                                     int assumed_offset_minutes, time_t *utc)
-{
-    if (utc == NULL || !x3pio_timestamp_valid(timestamp))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
     const int64_t days = days_from_civil(
         timestamp->year, (unsigned)timestamp->month, (unsigned)timestamp->day);
-    const int offset = timestamp->has_offset ? timestamp->utc_offset_minutes
-                                             : assumed_offset_minutes;
-    const int64_t seconds = days * SECONDS_PER_DAY
-                            + ((int64_t)timestamp->hour * MINUTES_PER_HOUR
-                               + timestamp->minute - offset)
-                                  * SECONDS_PER_MINUTE
-                            + timestamp->second;
-    return seconds_to_time(seconds, utc) ? X3PIO_OK : X3PIO_ERR_RANGE;
-}
-
-x3pio_status x3pio_timestamp_from_time(time_t utc, int offset_minutes,
-                                       x3pio_timestamp *timestamp)
-{
-    if (timestamp == NULL || offset_minutes < -MAX_OFFSET_MINUTES
-        || offset_minutes > MAX_OFFSET_MINUTES)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    const int64_t wall =
-        (int64_t)utc + (int64_t)offset_minutes * SECONDS_PER_MINUTE;
-    const int64_t days = floor_div(wall, SECONDS_PER_DAY);
-    const int64_t second_of_day = wall - days * SECONDS_PER_DAY;
-    int64_t year = 0;
-    unsigned month = 0;
-    unsigned day = 0;
-    civil_from_days(days, &year, &month, &day);
-    if (year < 0 || year > MAX_YEAR)
-    {
-        return X3PIO_ERR_RANGE;
-    }
-    *timestamp = (x3pio_timestamp){
-        .year = (int)year,
-        .month = (int)month,
-        .day = (int)day,
-        .hour = (int)(second_of_day
-                      / ((int64_t)SECONDS_PER_MINUTE * MINUTES_PER_HOUR)),
-        .minute = (int)(second_of_day / SECONDS_PER_MINUTE % MINUTES_PER_HOUR),
-        .second = (int)(second_of_day % SECONDS_PER_MINUTE),
-        .microsecond = 0,
-        .has_offset = true,
-        .utc_offset_minutes = offset_minutes};
-    return X3PIO_OK;
+    return days * SECONDS_PER_DAY
+           + ((int64_t)timestamp->hour * MINUTES_PER_HOUR + timestamp->minute)
+                 * SECONDS_PER_MINUTE
+           + timestamp->second;
 }
 
 /* The fields of the local time of the machine. */
@@ -204,7 +122,7 @@ static bool local_fields(time_t utc, struct tm *fields)
 #endif
 }
 
-x3pio_status x3pio_timestamp_now(x3pio_timestamp *timestamp)
+x3pio_status x3pio_time_now(x3pio_time *timestamp)
 {
     if (timestamp == NULL)
     {
@@ -225,20 +143,18 @@ x3pio_status x3pio_timestamp_now(x3pio_timestamp *timestamp)
     {
         return X3PIO_ERR_RANGE;
     }
-    x3pio_timestamp wall = {.year = local.tm_year + 1900,
-                            .month = local.tm_mon + 1,
-                            .day = local.tm_mday,
-                            .hour = local.tm_hour,
-                            .minute = local.tm_min,
-                            .second = local.tm_sec};
-    time_t as_utc = 0;
-    if (!x3pio_timestamp_valid(&wall)
-        || x3pio_timestamp_to_time(&wall, 0, &as_utc) != X3PIO_OK)
+    x3pio_time wall = {.year = local.tm_year + 1900,
+                       .month = local.tm_mon + 1,
+                       .day = local.tm_mday,
+                       .hour = local.tm_hour,
+                       .minute = local.tm_min,
+                       .second = local.tm_sec};
+    if (!x3pio_time_valid(&wall))
     {
         return X3PIO_ERR_RANGE;
     }
     /* The zone is how far the wall is ahead of UTC. */
-    const long difference = (long)((int64_t)as_utc - (int64_t)now.tv_sec);
+    const int64_t difference = wall_seconds(&wall) - (int64_t)now.tv_sec;
     const int offset = (int)(difference / SECONDS_PER_MINUTE);
     if (offset < -MAX_OFFSET_MINUTES || offset > MAX_OFFSET_MINUTES)
     {
@@ -287,10 +203,9 @@ static size_t put_char(char *out, size_t used, size_t capacity, char c)
     return used + 1;
 }
 
-size_t x3pio_timestamp_format(const x3pio_timestamp *t, char *text,
-                              size_t capacity)
+size_t x3pio_time_format(const x3pio_time *t, char *text, size_t capacity)
 {
-    if (!x3pio_timestamp_valid(t) || text == NULL || capacity == 0)
+    if (!x3pio_time_valid(t) || text == NULL || capacity == 0)
     {
         return 0;
     }
@@ -363,7 +278,7 @@ static bool read_char(const char **text, size_t *size, char c)
     return true;
 }
 
-bool x3pio_timestamp_parse(const char *text, x3pio_timestamp *timestamp)
+bool x3pio_time_parse(const char *text, x3pio_time *timestamp)
 {
     if (text == NULL || timestamp == NULL)
     {
@@ -371,7 +286,7 @@ bool x3pio_timestamp_parse(const char *text, x3pio_timestamp *timestamp)
     }
     size_t size = strlen(text);
     x3pio_trim(&text, &size);
-    x3pio_timestamp t = {0};
+    x3pio_time t = {0};
     if (!read_digits(&text, &size, 4, &t.year) || !read_char(&text, &size, '-')
         || !read_digits(&text, &size, 2, &t.month)
         || !read_char(&text, &size, '-')
@@ -431,7 +346,7 @@ bool x3pio_timestamp_parse(const char *text, x3pio_timestamp *timestamp)
         t.utc_offset_minutes =
             (negative ? -1 : 1) * (zone_hours * 60 + zone_minutes);
     }
-    if (size != 0 || !x3pio_timestamp_valid(&t))
+    if (size != 0 || !x3pio_time_valid(&t))
     {
         return false;
     }

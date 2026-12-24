@@ -73,11 +73,11 @@ static void test_swap(void)
     uint32_t value = 0x01020304UL;
     unsigned char before[4];
     memcpy(before, &value, sizeof before);
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_INT32);
+    x3pio_convert_byte_order(&value, 1, 4);
     unsigned char after[4];
     memcpy(after, &value, sizeof after);
     CHECK((memcmp(before, after, 4) == 0) == x3pio_host_is_little_endian());
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_INT8);
+    x3pio_convert_byte_order(&value, 1, 1);
     CHECK(memcmp(after, &value, 4) == 0);
 }
 
@@ -133,17 +133,17 @@ static void test_samples(void)
     unsigned char records[12] = {0xFE, 0xFF, 0x00, 0x00, 0x80, 0x3F,
                                  0x02, 0x01, 0x00, 0x00, 0x20, 0xC0};
     double out[2];
-    x3pio_decode_samples(X3PIO_TYPE_INT16, records, 6, out, 2);
+    x3pio_decode_samples(X3PIO_INT16, records, 6, out, 2);
     CHECK(out[0] == -2.0 && out[1] == 258.0);
-    x3pio_decode_samples(X3PIO_TYPE_FLOAT, records + 2, 6, out, 2);
+    x3pio_decode_samples(X3PIO_FLOAT, records + 2, 6, out, 2);
     CHECK(out[0] == 1.0 && out[1] == -2.5);
 
     unsigned char bytes[12] = {0};
     const double values[2] = {-2.0, 258.0};
-    CHECK_OK(x3pio_encode_samples(X3PIO_TYPE_INT16, values, 2, bytes, 6));
+    CHECK_OK(x3pio_encode_samples(X3PIO_INT16, values, 2, bytes, 6));
     CHECK(bytes[0] == 0xFE && bytes[1] == 0xFF && bytes[6] == 0x02
           && bytes[7] == 0x01);
-    CHECK_OK(x3pio_encode_samples(X3PIO_TYPE_INT32, values, 2, bytes, 4));
+    CHECK_OK(x3pio_encode_samples(X3PIO_INT32, values, 2, bytes, 4));
     CHECK(bytes[0] == 0xFE && bytes[1] == 0xFF && bytes[2] == 0xFF
           && bytes[3] == 0xFF && bytes[4] == 0x02 && bytes[5] == 0x01
           && bytes[6] == 0x00 && bytes[7] == 0x00);
@@ -152,9 +152,9 @@ static void test_samples(void)
      */
     const double big = 40000.0;
     CHECK_STATUS(X3PIO_ERR_RANGE,
-                 x3pio_encode_samples(X3PIO_TYPE_INT16, &big, 1, bytes, 2));
+                 x3pio_encode_samples(X3PIO_INT16, &big, 1, bytes, 2));
     CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_encode_samples(X3PIO_TYPE_UINT8, &big, 1, bytes, 1));
+                 x3pio_encode_samples(X3PIO_UINT8, &big, 1, bytes, 1));
 }
 
 int main(void)

@@ -12,8 +12,6 @@
 
 #include "helpers.h"
 
-#include <x3pio/file.h>
-
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,23 +36,17 @@ int main(void)
     float *line = calloc(COLUMNS, sizeof *line);
     float *back = malloc(COLUMNS * sizeof *back);
 
-    x3pio_document *doc = NULL;
-    CHECK_OK(x3pio_document_create(&doc));
-    CHECK_OK(x3pio_document_set_feature_surface(doc, COLUMNS, ROWS, 1e-6, 1e-6,
-                                                X3PIO_TYPE_FLOAT, 1.0, 1));
+    const x3pio_info info =
+        x3pio_surface(COLUMNS, ROWS, 1e-6, 1e-6, X3PIO_FLOAT);
     x3pio_writer *writer = NULL;
-    CHECK_OK(x3pio_writer_create(&writer));
-    CHECK_OK(x3pio_create_file(writer, path, doc));
-    x3pio_const_fields from;
-    x3pio_const_fields_init(&from);
-    from.z = (x3pio_const_field){line, *x3pio_layout_packed(X3PIO_TYPE_FLOAT)};
+    CHECK_OK(x3pio_create_file(path, &info, NULL, &writer, NULL));
+    const x3pio_const_buffers from = {.z = CHANNEL(line, X3PIO_FLOAT)};
     for (size_t row = 0; row < ROWS; ++row)
     {
-        CHECK_OK(x3pio_write_points(writer, &from, COLUMNS));
+        CHECK_OK(x3pio_write(writer, X3PIO_VIEW, &from, COLUMNS));
     }
-    CHECK_OK(x3pio_end_file(writer));
-    x3pio_writer_free(writer);
-    x3pio_document_free(doc);
+    CHECK_OK(x3pio_finish(writer));
+    x3pio_writer_close(writer);
 
     /* The data is far larger than 4 GiB, and the file is small. */
     FILE *file = fopen(path, "rb");
@@ -70,23 +62,21 @@ int main(void)
     /* Read back with the checksum of the point data checked after the last
      * row, which covers every byte of it. */
     x3pio_reader *reader = NULL;
-    CHECK_OK(x3pio_reader_create(&reader));
-    CHECK_OK(x3pio_open_file(reader, path));
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    into.z = (x3pio_field){back, *x3pio_layout_packed(X3PIO_TYPE_FLOAT)};
+    CHECK_OK(x3pio_open_file(path, NULL, &reader, NULL));
+    const x3pio_buffers into = {.z = CHANNEL(back, X3PIO_FLOAT)};
     size_t wrong = 0;
+    x3pio_region region = {{0, 0, 0}, {COLUMNS, 1, 1}};
     for (size_t row = 0; row < ROWS; ++row)
     {
-        CHECK_OK(x3pio_read_points(reader, &into, COLUMNS));
+        region.first[1] = row;
+        CHECK_OK(x3pio_read(reader, X3PIO_VIEW, &region, &into));
         for (size_t i = 0; i < COLUMNS; ++i)
         {
             wrong += back[i] != 0.0F ? 1U : 0U;
         }
     }
     CHECK(wrong == 0);
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_read_points(reader, &into, COLUMNS));
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     remove(path);
     free(line);
     free(back);

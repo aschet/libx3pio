@@ -6,7 +6,6 @@
 
 /* Writes a file with the installed library and reads it back. */
 
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <stdio.h>
@@ -31,48 +30,37 @@ int main(void)
 {
     static const char path[] = "test_package.x3p";
     float heights[ROWS * COLUMNS];
-    float read[ROWS * COLUMNS];
+    float read[ROWS * COLUMNS] = {0};
     for (size_t i = 0; i < (size_t)ROWS * COLUMNS; ++i)
     {
         heights[i] = (float)i * 1.0e-6F;
     }
 
-    int failed = 0;
-    x3pio_document *document = NULL;
-    x3pio_status document_status = x3pio_document_create(&document);
-    if (document_status == X3PIO_OK)
-    {
-        document_status = x3pio_document_set_feature_surface(
-            document, COLUMNS, ROWS, 1.0e-6, 1.0e-6, X3PIO_TYPE_FLOAT, 1.0, 1);
-    }
-    failed |= check(document_status, "document");
+    const x3pio_info info =
+        x3pio_surface(COLUMNS, ROWS, 1.0e-6, 1.0e-6, X3PIO_FLOAT);
+    const x3pio_const_buffers from = {.z = {heights, X3PIO_FLOAT, {0}}};
     x3pio_writer *writer = NULL;
-    x3pio_status writer_status = x3pio_writer_create(&writer);
-    failed |= check(writer_status, "writer");
-    if (writer_status == X3PIO_OK && document_status == X3PIO_OK)
+    int failed =
+        check(x3pio_create_file(path, &info, NULL, &writer, NULL), "create");
+    if (!failed)
     {
-        failed |= check(x3pio_create_file(writer, path, document), "create");
-        failed |=
-            check(x3pio_write_z_matrix(
-                      writer, x3pio_layout_packed(X3PIO_TYPE_FLOAT), heights),
-                  "write");
-        failed |= check(x3pio_end_file(writer), "end");
+        failed |= check(
+            x3pio_write(writer, X3PIO_VIEW, &from, (size_t)ROWS * COLUMNS),
+            "write");
+        failed |= check(x3pio_finish(writer), "finish");
     }
-    x3pio_writer_free(writer);
-    x3pio_document_free(document);
+    x3pio_writer_close(writer);
 
+    const x3pio_buffers into = {.z = {read, X3PIO_FLOAT, {0}}};
     x3pio_reader *reader = NULL;
-    x3pio_status reader_status = x3pio_reader_create(&reader);
-    failed |= check(reader_status, "reader");
-    if (reader_status == X3PIO_OK)
+    const int unopened =
+        check(x3pio_open_file(path, NULL, &reader, NULL), "open");
+    failed |= unopened;
+    if (!unopened)
     {
-        failed |= check(x3pio_open_file(reader, path), "open");
-        failed |=
-            check(x3pio_read_z_matrix(
-                      reader, x3pio_layout_packed(X3PIO_TYPE_FLOAT), read),
-                  "read");
+        failed |= check(x3pio_read(reader, X3PIO_VIEW, NULL, &into), "read");
     }
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     remove(path);
 
     for (size_t i = 0; i < (size_t)ROWS * COLUMNS; ++i)

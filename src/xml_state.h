@@ -14,8 +14,9 @@
 
 #include "buffer.h"
 #include "common.h"
-#include "document.h"
+#include "info.h"
 #include "text.h"
+#include "xml.h"
 #include <expat.h>
 
 typedef enum element
@@ -85,8 +86,11 @@ enum
 };
 
 #define MAX_DEPTH 24
-/* The most text of the leaves that one document holds. */
+/* The most text of the leaves that one document holds, the Datum elements not
+ * counted. */
 #define MAX_TEXT_TOTAL ((size_t)64 << 20U)
+/* The most text of one Datum. */
+#define MAX_DATUM_TEXT ((size_t)64 << 10U)
 /* The chunk that Expat is fed. */
 #define PARSE_CHUNK 65536
 
@@ -95,6 +99,26 @@ typedef struct classified
     element element;
     int leaf; /* -1 if the element is not a leaf */
 } classified;
+
+/* A point of a DataList. */
+typedef struct datum
+{
+    double values[3];
+    unsigned char fields;
+} datum;
+
+/* What is known of all Datum elements, without keeping them. */
+typedef struct datum_summary
+{
+    uint64_t count;
+    /* The number of numbers of every Datum that has any, or 0. */
+    size_t fields;
+    /* Per column: the lowest and the highest number, and whether all are
+     * integers. */
+    double lowest[3];
+    double highest[3];
+    bool fraction[3];
+} datum_summary;
 
 typedef struct state
 {
@@ -115,14 +139,17 @@ typedef struct state
     char *leaves[L_COUNT];
     bool leaf_seen[L_COUNT];
 
-    x3pio_document *document;
+    /* Null while only the Datum elements are read. */
+    x3pio_description *description;
 
-    double *values;
-    size_t value_count;
-    size_t value_capacity;
-    unsigned char *counts;
-    size_t datum_count;
-    size_t counts_capacity;
+    datum_summary summary;
+
+    /* The Datum elements that were parsed and not yet taken, when they are
+     * read. */
+    datum *queue;
+    size_t queue_count;
+    size_t queue_head;
+    size_t queue_capacity;
 } state;
 
 /** Records a failure of the parse and stops Expat. */
@@ -149,7 +176,8 @@ void XMLCALL x3pio_xml_on_entity_declaration(
     const XML_Char *public_id, const XML_Char *notation);
 
 /**
- * Puts the document together from what the parse collected, and checks it.
+ * Puts the description together from what the parse collected, and checks
+ * it.
  *
  * @param[in,out] s The state after the last byte.
  */

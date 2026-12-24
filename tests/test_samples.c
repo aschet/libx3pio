@@ -10,8 +10,7 @@
  * with the same points. */
 
 #include "helpers.h"
-
-#include <x3pio/file.h>
+#include "timestamp.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -115,20 +114,18 @@ static const char *feature_name(x3pio_feature feature)
     return "pointcloud";
 }
 
-/* The shape of the points with the dimensions of size one dropped: "4x4". */
-static void shape_of(const x3pio_document *doc, char *text, size_t capacity)
+/* The shape of the points with the dimensions of size one dropped: "4x4". The
+ * reference states the first layer. */
+static void shape_of(const x3pio_info *info, char *text, size_t capacity)
 {
-    const x3pio_dimensions dims = x3pio_document_dimensions(doc);
-    size_t sizes[3] = {dims.size_z, dims.size_y, dims.size_x};
-    /* The reference states the first layer. */
     char out[64] = "";
     size_t used = 0;
-    for (size_t i = 1; i < 3; ++i)
+    for (size_t i = 2; i-- > 0;)
     {
-        if (sizes[i] != 1)
+        if (info->size[i] != 1)
         {
             used += (size_t)snprintf(out + used, sizeof out - used, "%s%zu",
-                                     used > 0 ? "x" : "", sizes[i]);
+                                     used > 0 ? "x" : "", info->size[i]);
         }
     }
     if (used == 0)
@@ -155,31 +152,16 @@ static void points_free(points *p)
 }
 
 /* The coordinates of all points in the global system. */
-static bool read_global(x3pio_reader *reader, points *p)
+static void read_global(x3pio_reader *reader, points *p)
 {
-    const x3pio_document *doc = x3pio_reader_document(reader);
-    p->count = x3pio_document_point_count(doc);
+    p->count = points_of(x3pio_reader_info(reader));
     p->x = malloc(p->count * sizeof *p->x);
     p->y = malloc(p->count * sizeof *p->y);
     p->z = malloc(p->count * sizeof *p->z);
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    const x3pio_layout *packed = x3pio_layout_packed(X3PIO_TYPE_DOUBLE);
-    into.x = (x3pio_field){p->x, *packed};
-    into.y = (x3pio_field){p->y, *packed};
-    into.z = (x3pio_field){p->z, *packed};
-    CHECK_OK(x3pio_read_points(reader, &into, x3pio_document_point_count(doc)));
-    const x3pio_transformation place = x3pio_document_transformation(doc);
-    for (size_t i = 0; i < p->count; ++i)
-    {
-        const double view[3] = {p->x[i], p->y[i], p->z[i]};
-        double global[3];
-        x3pio_transformation_to_global(&place, view, global);
-        p->x[i] = global[0];
-        p->y[i] = global[1];
-        p->z[i] = global[2];
-    }
-    return true;
+    const x3pio_buffers into = {.x = CHANNEL(p->x, X3PIO_DOUBLE),
+                                .y = CHANNEL(p->y, X3PIO_DOUBLE),
+                                .z = CHANNEL(p->z, X3PIO_DOUBLE)};
+    CHECK_OK(x3pio_read(reader, X3PIO_GLOBAL, NULL, &into));
 }
 
 static bool point_valid(const points *p, size_t i)
@@ -189,8 +171,8 @@ static bool point_valid(const points *p, size_t i)
 
 static const char *schema_of(x3pio_revision revision)
 {
-    return revision == X3PIO_REVISION_AMD1 ? "iso25178-72-fdam1.xsd"
-                                           : "iso25178-72-2017.xsd";
+    return revision == X3PIO_AMD1 ? "iso25178-72-fdam1.xsd"
+                                  : "iso25178-72-2017.xsd";
 }
 
 static bool near_relative(double a, double b, double relative)
@@ -199,94 +181,92 @@ static bool near_relative(double a, double b, double relative)
            || fabs(a - b) <= 1e-18;
 }
 
-/* Writes the file again with the stored values and the mask, and returns the
- * bytes. */
-static bool rewrite(x3pio_reader *reader, x3pio_revision revision,
-                    x3pio_storage storage, x3pio_buffer *out)
+/* Copies the identifiers of the vendors and their files. */
+static void copy_vendors(x3pio_reader *reader, x3pio_writer *writer)
 {
-    const x3pio_document *doc = x3pio_reader_document(reader);
-    x3pio_document *copy = NULL;
-    CHECK_OK(x3pio_document_create(&copy));
-    CHECK_OK(x3pio_document_copy(copy, doc));
-    CHECK_OK(x3pio_document_set_revision(copy, revision));
-    const size_t count = x3pio_document_point_count(doc);
-    const size_t total = x3pio_document_point_count(doc);
+    for (size_t i = 0; i < x3pio_vendor_count(reader); ++i)
+    {
+        const char *id = x3pio_vendor_id(reader, i);
+        size_t size = 0;
+        const x3pio_status asked =
+            x3pio_vendor_read(reader, id, NULL, 0, &size);
+        if (asked == X3PIO_ERR_ARGUMENT)
+        {
+            CHECK_OK(x3pio_vendor_add(writer, id, NULL, 0));
+            continue;
+        }
+        unsigned char *content = malloc(size != 0 ? size : 1);
+        CHECK_OK(x3pio_vendor_read(reader, id, content, size, &size));
+        CHECK_OK(x3pio_vendor_add(writer, id, content, size));
+        free(content);
+    }
+}
+
+/* Writes the file again with the stored values and the mask. */
+static void rewrite(x3pio_reader *reader, x3pio_revision revision, bool text,
+                    x3pio_buffer *out)
+{
+    x3pio_info info = *x3pio_reader_info(reader);
+    const x3pio_revision original = info.revision;
+    info.revision = revision;
+    /* What a file needs that the one that was read does not have. */
+    x3pio_metadata metadata;
+    if (info.metadata != NULL)
+    {
+        metadata = *info.metadata;
+        if (metadata.probing == X3PIO_PROBING_UNKNOWN)
+        {
+            metadata.probing = X3PIO_SOFTWARE;
+        }
+        if (revision == X3PIO_2017 && metadata.calibration_date.year == 0)
+        {
+            metadata.calibration_date =
+                (x3pio_time){2026, 1, 2, 8, 0, 0, 0, false, 0};
+        }
+        info.metadata = &metadata;
+    }
+    const size_t count = points_of(&info);
 
     unsigned char *stored[3] = {NULL, NULL, NULL};
     unsigned char *mask = malloc(count);
-    x3pio_fields into;
-    x3pio_fields_init(&into);
-    x3pio_field *slots[3] = {&into.x, &into.y, &into.z};
+    x3pio_buffers into = {.valid = CHANNEL(mask, X3PIO_UINT8)};
+    x3pio_channel *slots[3] = {&into.x, &into.y, &into.z};
     for (size_t k = 0; k < 3; ++k)
     {
-        const x3pio_axis axis = x3pio_document_axis(doc, (x3pio_coordinate)k);
-        if (axis.type == X3PIO_AXIS_ABSOLUTE)
+        if (!info.axes[k].incremental)
         {
             stored[k] = malloc(count * 8);
-            *slots[k] =
-                (x3pio_field){stored[k], *x3pio_layout_packed(axis.data_type)};
+            *slots[k] = (x3pio_channel)CHANNEL(stored[k], info.axes[k].type);
         }
     }
-    into.valid = (x3pio_field){mask, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-    CHECK_OK(x3pio_read_data(reader, &into, total));
+    CHECK_OK(x3pio_read(reader, X3PIO_STORED, NULL, &into));
 
+    const x3pio_write_options options = {text, 0};
     x3pio_writer *writer = NULL;
-    CHECK_OK(x3pio_writer_create(&writer));
-    CHECK_OK(x3pio_writer_set_storage(writer, storage));
-    CHECK_OK(create_in_buffer(writer, copy, out));
-    x3pio_const_fields from;
-    x3pio_const_fields_init(&from);
-    x3pio_const_field *targets[3] = {&from.x, &from.y, &from.z};
+    CHECK_OK(x3pio_create_memory_into(&info, &options, out, &writer));
+    x3pio_const_buffers from = {.valid = CHANNEL(mask, X3PIO_UINT8)};
+    x3pio_const_channel *targets[3] = {&from.x, &from.y, &from.z};
     for (size_t k = 0; k < 3; ++k)
     {
         if (stored[k] != NULL)
         {
-            const x3pio_axis axis =
-                x3pio_document_axis(doc, (x3pio_coordinate)k);
-            *targets[k] = (x3pio_const_field){
-                stored[k], *x3pio_layout_packed(axis.data_type)};
+            *targets[k] =
+                (x3pio_const_channel)CHANNEL(stored[k], info.axes[k].type);
         }
     }
-    from.valid =
-        (x3pio_const_field){mask, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-    CHECK_OK(x3pio_write_data(writer, &from, total));
+    CHECK_OK(x3pio_write(writer, X3PIO_STORED, &from, count));
     /* The files of vendors travel with the file, in the same revision. */
-    if (revision == x3pio_document_revision(doc))
+    if (revision == original)
     {
-        /* The identifiers of the file come first: in 2017 the first one fixes
-         * the vendor, and in Amd 1 an identifier takes its file below. */
-        for (size_t i = 0; i < x3pio_document_vendor_count(doc); ++i)
-        {
-            CHECK_OK(
-                x3pio_add_vendor_id(writer, x3pio_document_vendor_id(doc, i)));
-        }
-        for (size_t i = 0; i < x3pio_reader_vendor_file_count(reader); ++i)
-        {
-            const char *name = x3pio_reader_vendor_file_member(reader, i);
-            if (name == NULL)
-            {
-                continue;
-            }
-            size_t size = 0;
-            (void)x3pio_read_member(reader, name, NULL, 0, &size);
-            unsigned char *content = malloc(size != 0 ? size : 1);
-            CHECK_OK(x3pio_read_member(reader, name, content, size, &size));
-            /* The same call serves both revisions. */
-            CHECK_OK(x3pio_add_vendor_file_by_id(
-                writer, x3pio_reader_vendor_file_id(reader, i), content, size,
-                NULL));
-            free(content);
-        }
+        copy_vendors(reader, writer);
     }
-    CHECK_OK(x3pio_end_file(writer));
-    x3pio_writer_free(writer);
-    x3pio_document_free(copy);
+    CHECK_OK(x3pio_finish(writer));
+    x3pio_writer_close(writer);
     for (size_t k = 0; k < 3; ++k)
     {
         free(stored[k]);
     }
     free(mask);
-    return true;
 }
 
 static void check_sample(const char *base, const expectation *e,
@@ -296,21 +276,19 @@ static void check_sample(const char *base, const expectation *e,
     snprintf(path, sizeof path, "%s/%s", base, e->path);
     const int before = failures;
     x3pio_reader *reader = NULL;
-    CHECK_OK(x3pio_reader_create(&reader));
-    const x3pio_status opened = x3pio_open_file(reader, path);
+    const char *message = NULL;
+    const x3pio_status opened = x3pio_open_file(path, NULL, &reader, &message);
     CHECK_STATUS(X3PIO_OK, opened);
     if (opened != X3PIO_OK)
     {
-        fprintf(stderr, "  ^ %s: %s\n", e->path,
-                x3pio_reader_error_message(reader));
-        x3pio_reader_free(reader);
+        fprintf(stderr, "  ^ %s: %s\n", e->path, message);
         return;
     }
-    const x3pio_document *doc = x3pio_reader_document(reader);
-    CHECK_STRING(feature_name(x3pio_document_feature(doc)), e->feature);
-    CHECK(x3pio_document_dimensions(doc).size_z == e->layers);
+    const x3pio_info *info = x3pio_reader_info(reader);
+    CHECK_STRING(feature_name(info->feature), e->feature);
+    CHECK(info->size[2] == e->layers);
     char shape[32];
-    shape_of(doc, shape, sizeof shape);
+    shape_of(info, shape, sizeof shape);
     CHECK_STRING(shape, e->shape);
 
     points p = {0};
@@ -342,7 +320,7 @@ static void check_sample(const char *base, const expectation *e,
     CHECK(fabs(sum_z - e->sum_z) <= 1e-9 * (fabs(e->sum_z) + 1e-12 * scale));
     CHECK(near_relative(z_first, e->z_first, 1e-9));
     CHECK(near_relative(z_last, e->z_last, 1e-9));
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
 
     if (rewrite_it)
     {
@@ -351,15 +329,12 @@ static void check_sample(const char *base, const expectation *e,
             for (int t = 0; t < 2; ++t)
             {
                 const x3pio_revision revision =
-                    r == 0 ? X3PIO_REVISION_AMD1 : X3PIO_REVISION_2017;
-                const x3pio_storage storage =
-                    t == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT;
-                CHECK_OK(x3pio_reader_create(&reader));
-                CHECK_OK(x3pio_open_file(reader, path));
+                    r == 0 ? X3PIO_AMD1 : X3PIO_2017;
+                CHECK_OK(x3pio_open_file(path, NULL, &reader, NULL));
                 x3pio_buffer out;
                 x3pio_buffer_init(&out);
-                rewrite(reader, revision, storage, &out);
-                x3pio_reader_free(reader);
+                rewrite(reader, revision, t != 0, &out);
+                x3pio_reader_close(reader);
 
                 archive a = {0};
                 CHECK(archive_unzip(&a, out.data, out.size));
@@ -374,20 +349,23 @@ static void check_sample(const char *base, const expectation *e,
                 }
                 archive_free(&a);
 
-                x3pio_reader *copy = NULL;
-                CHECK_OK(x3pio_reader_create(&copy));
-                CHECK_OK(x3pio_open_memory(copy, out.data, out.size));
+                x3pio_reader *copy = open_bytes(&out);
                 points q = {0};
                 read_global(copy, &q);
                 CHECK(q.count == p.count);
                 for (size_t i = 0; i < q.count && i < p.count; ++i)
                 {
-                    CHECK_SAME(q.x[i], p.x[i]);
-                    CHECK_SAME(q.y[i], p.y[i]);
                     CHECK_SAME(q.z[i], p.z[i]);
+                    /* Integers have no NaN: the x and y of a point that is
+                     * not measured need not stay as they were. */
+                    if (!isnan(p.z[i]))
+                    {
+                        CHECK_SAME(q.x[i], p.x[i]);
+                        CHECK_SAME(q.y[i], p.y[i]);
+                    }
                 }
                 points_free(&q);
-                x3pio_reader_free(copy);
+                x3pio_reader_close(copy);
                 x3pio_buffer_free(&out);
             }
         }
@@ -480,33 +458,27 @@ static void test_standard_example(void)
     x3pio_buffer zip;
     x3pio_buffer_init(&zip);
     CHECK(archive_zip(&a, &zip));
-    x3pio_reader *reader = NULL;
-    CHECK_OK(x3pio_reader_create(&reader));
-    CHECK_OK(x3pio_open_memory(reader, zip.data, zip.size));
-    const x3pio_document *doc = x3pio_reader_document(reader);
-    CHECK(doc != NULL && x3pio_document_revision(doc) == X3PIO_REVISION_AMD1);
-    CHECK(x3pio_document_feature(doc) == X3PIO_SURFACE);
-    const x3pio_dimensions dims = x3pio_document_dimensions(doc);
-    CHECK(dims.size_x == 4 && dims.size_y == 4 && dims.size_z == 1);
-    CHECK(equals(x3pio_document_axis(doc, X3PIO_X).increment, 1.6016e-6));
-    const x3pio_transformation place = x3pio_document_transformation(doc);
-    CHECK(!x3pio_transformation_has_rotation(&place));
-    CHECK_STRING(x3pio_document_creator(doc), "Name of measuring person");
-    CHECK_STRING(x3pio_document_serial(doc), "12345abc");
-    CHECK(x3pio_document_probing_type(doc) == X3PIO_PROBING_NON_CONTACTING);
-    CHECK_STRING(x3pio_document_comment(doc),
+    x3pio_reader *reader = open_bytes(&zip);
+    const x3pio_info *info = x3pio_reader_info(reader);
+    CHECK(info != NULL && info->revision == X3PIO_AMD1);
+    CHECK(info->feature == X3PIO_SURFACE);
+    CHECK(info->size[0] == 4 && info->size[1] == 4 && info->size[2] == 1);
+    CHECK(equals(info->axes[0].increment, 1.6016e-6));
+    CHECK(equals(info->transformation.rotation[0], 1.0));
+    CHECK(info->metadata != NULL);
+    CHECK_STRING(info->metadata->creator, "Name of measuring person");
+    CHECK_STRING(info->metadata->serial, "12345abc");
+    CHECK(info->metadata->probing == X3PIO_NON_CONTACTING);
+    CHECK_STRING(info->metadata->comment,
                  "This is a user comment specific to this data set");
-    x3pio_timestamp date;
-    CHECK(x3pio_document_date(doc, &date));
     char text[64];
-    x3pio_timestamp_format(&date, text, sizeof text);
+    x3pio_time_format(&info->metadata->date, text, sizeof text);
     CHECK_STRING(text, "2007-04-30T13:58:02.6+02:00");
-    double z[16];
-    CHECK_OK(
-        x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
+    double *z = read_heights_of(reader);
     CHECK(equals(z[0], 4.86219120804151E-0006));
     CHECK(isnan(z[7]));
-    x3pio_reader_free(reader);
+    free(z);
+    x3pio_reader_close(reader);
     archive_free(&a);
     x3pio_buffer_free(&zip);
     free(xml);

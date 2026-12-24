@@ -1,7 +1,6 @@
 // Read an x3p file into a Point Cloud Library cloud, thin it out with a voxel
 // grid and write the result as a point cloud.
 
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <pcl/common/common.h>
@@ -19,11 +18,9 @@
 namespace
 {
 
-using Reader = std::unique_ptr<x3pio_reader, decltype(&x3pio_reader_free)>;
-using Writer = std::unique_ptr<x3pio_writer, decltype(&x3pio_writer_free)>;
-using Document =
-    std::unique_ptr<x3pio_document, decltype(&x3pio_document_free)>;
 using Cloud = pcl::PointCloud<pcl::PointXYZ>;
+using Reader = std::unique_ptr<x3pio_reader, decltype(&x3pio_reader_close)>;
+using Writer = std::unique_ptr<x3pio_writer, decltype(&x3pio_writer_close)>;
 
 void check(x3pio_status status, const char *message)
 {
@@ -34,100 +31,78 @@ void check(x3pio_status status, const char *message)
     }
 }
 
-// The coordinates are the members of the points of the cloud, which a PCL point
-// pads to 16 bytes, so the element stride is the size of the point and not that
-// of three floats. The library reads and writes the vector of the cloud as it
-// is.
-constexpr x3pio_layout member_layout{
-    X3PIO_TYPE_FLOAT, static_cast<std::ptrdiff_t>(sizeof(pcl::PointXYZ)), 0};
-
-x3pio_fields fields_of(Cloud &cloud)
+Reader open_reader(const char *path)
 {
-    x3pio_fields fields;
-    x3pio_fields_init(&fields);
-    pcl::PointXYZ *points = cloud.points.data();
-    fields.x = {&points->x, member_layout};
-    fields.y = {&points->y, member_layout};
-    fields.z = {&points->z, member_layout};
-    return fields;
+    x3pio_reader *opened = nullptr;
+    const char *message = nullptr;
+    check(x3pio_open_file(path, nullptr, &opened, &message), message);
+    return Reader{opened, x3pio_reader_close};
 }
 
-x3pio_const_fields fields_of(const Cloud &cloud)
+Writer create_writer(const char *path, const x3pio_info &info)
 {
-    x3pio_const_fields fields;
-    x3pio_const_fields_init(&fields);
-    const pcl::PointXYZ *points = cloud.points.data();
-    fields.x = {&points->x, member_layout};
-    fields.y = {&points->y, member_layout};
-    fields.z = {&points->z, member_layout};
-    return fields;
+    x3pio_writer *created = nullptr;
+    const char *message = nullptr;
+    check(x3pio_create_file(path, &info, nullptr, &created, &message), message);
+    return Writer{created, x3pio_writer_close};
+}
+
+// The coordinates are the members of the points of the cloud, which a PCL point
+// pads to 16 bytes, so the stride along u is the size of the point and not that
+// of three floats. The library reads and writes the vector of the cloud as it
+// is. A stride along v of 0 means that the rows follow each other.
+template <typename Channel> Channel member(decltype(Channel::data) first)
+{
+    Channel channel{};
+    channel.data = first;
+    channel.type = X3PIO_FLOAT;
+    channel.stride[0] = static_cast<std::ptrdiff_t>(sizeof(pcl::PointXYZ));
+    return channel;
 }
 
 // A surface or a profile is an organized cloud: the matrix of the points, whose
 // size is the width and the height. A point that was not measured is NaN, as
-// PCL has it. A list of points is an unorganized cloud, which has a height of 1
+// PCL has it. A point cloud is an unorganized cloud, which has a height of 1
 // and all points in the width. Where a file stores no x and y, the library
 // gives the position in the grid times the increments. Of a file with layers,
-// the first one is read. A cloud is
-// usually registered with other clouds, which are in the global coordinate
-// system, so the points of the file, which are in the view system, are placed
-// by the transformation of the file.
+// the first one is read. A cloud is usually registered with other clouds, which
+// are in the global coordinate system, so the points are read in that system.
 Cloud read_cloud(const char *path)
 {
-    Reader reader{nullptr, x3pio_reader_free};
-    {
-        x3pio_reader *created = nullptr;
-        check(x3pio_reader_create(&created), "reader");
-        reader.reset(created);
-    }
-    check(x3pio_open_file(reader.get(), path),
-          x3pio_reader_error_message(reader.get()));
-    const x3pio_document *document = x3pio_reader_document(reader.get());
-    const x3pio_dimensions dimensions = x3pio_document_dimensions(document);
+    const Reader reader = open_reader(path);
+    const x3pio_info *info = x3pio_reader_info(reader.get());
 
     Cloud cloud;
-    cloud.width = static_cast<std::uint32_t>(dimensions.size_x);
-    cloud.height =
-        dimensions.list ? 1U : static_cast<std::uint32_t>(dimensions.size_y);
-    cloud.points.resize(static_cast<std::size_t>(cloud.width) * cloud.height);
+    cloud.width = static_cast<std::uint32_t>(info->size[0]);
+    cloud.height = static_cast<std::uint32_t>(info->size[1]);
+    cloud.points.resize(info->size[0] * info->size[1]);
     cloud.is_dense = false;
 
-    // The points come in the order of the file, so a run along u of a matrix is
-    // a row of the cloud. A list of points is an unorganized cloud with the
-    // width of the list.
-    const x3pio_fields into = fields_of(cloud);
-    check(x3pio_read_points(reader.get(), &into, cloud.points.size()),
-          x3pio_reader_error_message(reader.get()));
-    // In the buffers of the cloud.
-    const x3pio_transformation pose = x3pio_document_transformation(document);
-    const x3pio_const_fields view =
-        fields_of(static_cast<const Cloud &>(cloud));
-    check(x3pio_transformation_apply(&pose, &view, &into, cloud.points.size()),
-          "the transformation cannot be applied");
+    pcl::PointXYZ *points = cloud.points.data();
+    x3pio_buffers into{};
+    into.x = member<x3pio_channel>(&points->x);
+    into.y = member<x3pio_channel>(&points->y);
+    into.z = member<x3pio_channel>(&points->z);
+    const x3pio_region layer{{0, 0, 0}, {info->size[0], info->size[1], 1}};
+    check(x3pio_read(reader.get(), X3PIO_GLOBAL, &layer, &into),
+          x3pio_reader_message(reader.get()));
     return cloud;
 }
 
 void write_cloud(const char *path, const Cloud &cloud)
 {
-    x3pio_document *created = nullptr;
-    x3pio_document_create(&created);
-    Document document{created, x3pio_document_free};
-    x3pio_document_set_feature_point_cloud(document.get(), cloud.points.size(),
-                                           X3PIO_TYPE_FLOAT, 1.0);
-    x3pio_document_set_software_metadata(document.get(), "pcl", "1.0");
     // The points are in the global coordinate system and the transformation of
     // the new file is the identity, so its view system is the global one.
-
-    x3pio_writer *opened = nullptr;
-    x3pio_writer_create(&opened);
-    Writer writer{opened, x3pio_writer_free};
-    check(x3pio_create_file(writer.get(), path, document.get()),
-          x3pio_writer_error_message(writer.get()));
-    const x3pio_const_fields from = fields_of(cloud);
-    check(x3pio_write_points(writer.get(), &from, cloud.points.size()),
-          x3pio_writer_error_message(writer.get()));
-    check(x3pio_end_file(writer.get()),
-          x3pio_writer_error_message(writer.get()));
+    const Writer writer = create_writer(
+        path, x3pio_point_cloud(cloud.points.size(), X3PIO_FLOAT));
+    const pcl::PointXYZ *points = cloud.points.data();
+    x3pio_const_buffers from{};
+    from.x = member<x3pio_const_channel>(&points->x);
+    from.y = member<x3pio_const_channel>(&points->y);
+    from.z = member<x3pio_const_channel>(&points->z);
+    check(x3pio_write(writer.get(), X3PIO_VIEW, &from, cloud.points.size()),
+          x3pio_writer_message(writer.get()));
+    check(x3pio_finish(writer.get()), x3pio_writer_message(writer.get()));
 }
 
 } // namespace

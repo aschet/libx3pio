@@ -1,4 +1,3 @@
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <math.h>
@@ -35,99 +34,84 @@ int main(int argc, char **argv)
     }
     x3pio_transformation correction;
     const double z_axis[3] = {0.0, 0.0, 1.0};
-    x3pio_transformation_from_axis_angle(z_axis, numbers[0],
-                                         X3PIO_ANGLE_DEGREES, &correction);
+    x3pio_from_axis_angle(z_axis, numbers[0] * acos(-1.0) / 180.0, &correction);
     for (size_t k = 0; k < 3; ++k)
     {
         correction.offset[k] = 1e-3 * numbers[1 + k];
     }
 
     x3pio_reader *reader = NULL;
-    x3pio_reader_create(&reader);
-    x3pio_status status = x3pio_open_file(reader, argv[1]);
+    const char *message = NULL;
+    x3pio_status status = x3pio_open_file(argv[1], NULL, &reader, &message);
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s\n", x3pio_reader_error_message(reader));
-        x3pio_reader_free(reader);
+        fprintf(stderr, "%s\n", message);
         return EXIT_FAILURE;
     }
-    const x3pio_document *document = x3pio_reader_document(reader);
+    const x3pio_info *info = x3pio_reader_info(reader);
 
-    /* The new document is a copy with the moved transformation. */
-    x3pio_document *moved = NULL;
-    x3pio_document_create(&moved);
-    x3pio_document_copy(moved, document);
-    status = x3pio_document_transform(moved, &correction);
+    /* The new description is a copy with the moved transformation. */
+    x3pio_info moved = *info;
+    moved.transformation = x3pio_compose(correction, info->transformation);
 
     /* A file stores the values of its absolute axes: x, y and z for a cloud or
      * absolute x and y axes, z for incremental ones. A buffer has the type of
-     * the axis and a place for every point of a part. */
-    unsigned char *values[3] = {NULL, NULL, NULL};
-    x3pio_layout layouts[3];
+     * the axis and a place for every point of a part. The mask of the points
+     * that were measured travels with the numbers. */
+    static unsigned char mask[CHUNK];
+    static double values[3][CHUNK];
+    x3pio_buffers into = {.valid = {mask, X3PIO_UINT8, {0}}};
+    x3pio_const_buffers from = {.valid = {mask, X3PIO_UINT8, {0}}};
+    x3pio_channel *to[3] = {&into.x, &into.y, &into.z};
+    x3pio_const_channel *source[3] = {&from.x, &from.y, &from.z};
     for (size_t k = 0; k < 3; ++k)
     {
-        const x3pio_axis axis =
-            x3pio_document_axis(document, (x3pio_coordinate)k);
-        if (axis.type == X3PIO_AXIS_ABSOLUTE)
+        if (!info->axes[k].incremental)
         {
-            layouts[k] = *x3pio_layout_packed(axis.data_type);
-            values[k] = malloc(CHUNK * x3pio_type_size(axis.data_type));
+            *to[k] = (x3pio_channel){values[k], info->axes[k].type, {0}};
+            *source[k] =
+                (x3pio_const_channel){values[k], info->axes[k].type, {0}};
         }
     }
-    unsigned char *mask = malloc(CHUNK);
 
     x3pio_writer *writer = NULL;
-    x3pio_writer_create(&writer);
-    if (status == X3PIO_OK)
+    status = x3pio_create_file(argv[2], &moved, NULL, &writer, &message);
+    if (status != X3PIO_OK)
     {
-        status = x3pio_create_file(writer, argv[2], moved);
+        fprintf(stderr, "%s\n", message);
+        x3pio_reader_close(reader);
+        return EXIT_FAILURE;
     }
-    const size_t total = x3pio_document_point_count(document);
-    for (size_t done = 0; status == X3PIO_OK && done < total; done += CHUNK)
+    x3pio_region region = {{0, 0, 0}, {0, 1, 1}};
+    for (size_t row = 0;
+         status == X3PIO_OK && row < info->size[1] * info->size[2]; ++row)
     {
-        const size_t n = total - done < CHUNK ? total - done : CHUNK;
-        x3pio_fields into;
-        x3pio_fields_init(&into);
-        x3pio_field *to[3] = {&into.x, &into.y, &into.z};
-        x3pio_const_fields from;
-        x3pio_const_fields_init(&from);
-        x3pio_const_field *source[3] = {&from.x, &from.y, &from.z};
-        for (size_t k = 0; k < 3; ++k)
+        region.first[1] = row % info->size[1];
+        region.first[2] = row / info->size[1];
+        for (size_t u = 0; status == X3PIO_OK && u < info->size[0];
+             u += region.count[0])
         {
-            if (values[k] != NULL)
+            region.first[0] = u;
+            region.count[0] =
+                info->size[0] - u < CHUNK ? info->size[0] - u : CHUNK;
+            status = x3pio_read(reader, X3PIO_STORED, &region, &into);
+            if (status == X3PIO_OK)
             {
-                *to[k] = (x3pio_field){values[k], layouts[k]};
-                *source[k] = (x3pio_const_field){values[k], layouts[k]};
+                status =
+                    x3pio_write(writer, X3PIO_STORED, &from, region.count[0]);
             }
         }
-        /* The mask of the points that were measured travels with the numbers.
-         */
-        into.valid =
-            (x3pio_field){mask, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-        from.valid =
-            (x3pio_const_field){mask, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-        status = x3pio_read_data(reader, &into, n);
-        if (status == X3PIO_OK)
-        {
-            status = x3pio_write_data(writer, &from, n);
-        }
     }
     if (status == X3PIO_OK)
     {
-        status = x3pio_end_file(writer);
+        status = x3pio_finish(writer);
     }
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s %s\n", x3pio_reader_error_message(reader),
-                x3pio_writer_error_message(writer));
+        fprintf(stderr, "%s %s\n", x3pio_reader_message(reader),
+                x3pio_writer_message(writer));
     }
-    for (size_t k = 0; k < 3; ++k)
-    {
-        free(values[k]);
-    }
-    free(mask);
-    x3pio_writer_free(writer);
-    x3pio_document_free(moved);
-    x3pio_reader_free(reader);
+    x3pio_writer_close(writer);
+    x3pio_reader_close(reader);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

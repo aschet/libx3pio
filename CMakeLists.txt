@@ -52,20 +52,16 @@ set(X3PIO_SOURCES
     src/byte_order.h
     src/data_type.c
     src/data_type.h
-    src/matrix.c
-    src/matrix.h
-    src/points_convert.c
-    src/points_convert.h
+    src/channel.c
+    src/channel.h
+    src/points.c
+    src/points.h
     src/samples.c
     src/samples.h
     src/common.h
-    src/document.c
-    src/document_check.c
-    src/document_feature.c
-    src/document_metadata.c
-    src/document.h
+    src/info.c
+    src/info.h
     src/convert.c
-    src/layout.c
     src/md5.c
     src/md5.h
     src/members.c
@@ -83,6 +79,8 @@ set(X3PIO_SOURCES
     src/text.h
     src/timestamp.c
     src/timestamp.h
+    src/transform.c
+    src/transform.h
     src/types.c
     src/vendor.c
     src/vendor.h
@@ -162,10 +160,8 @@ target_sources(x3pio
                 "${X3PIO_GENERATED_INCLUDE_DIR}"
             FILES
                 include/x3pio/convert.h
-                include/x3pio/document.h
-                include/x3pio/file.h
-                include/x3pio/layout.h
                 include/x3pio/reader.h
+                include/x3pio/transform.h
                 include/x3pio/types.h
                 include/x3pio/writer.h
                 include/x3pio/x3pio.h

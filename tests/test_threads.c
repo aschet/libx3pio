@@ -9,7 +9,7 @@
 
 #include "helpers.h"
 
-#include <x3pio/file.h>
+#include "timestamp.h"
 
 #include <locale.h>
 #include <pthread.h>
@@ -31,42 +31,55 @@ static void heights_of(int n, double *z)
 
 /* Builds the file of thread n. It checks nothing with the harness, which counts
  * in variables that the threads share. */
-static bool build(int n, x3pio_storage storage, x3pio_buffer *out)
+static bool build(int n, bool text, x3pio_buffer *out)
 {
-    static const x3pio_type types[4] = {X3PIO_TYPE_FLOAT, X3PIO_TYPE_DOUBLE,
-                                        X3PIO_TYPE_INT16, X3PIO_TYPE_INT32};
-    x3pio_document *doc = NULL;
-    x3pio_writer *writer = NULL;
+    static const x3pio_type types[4] = {X3PIO_FLOAT, X3PIO_DOUBLE, X3PIO_INT16,
+                                        X3PIO_INT32};
     double *z = malloc(40 * 30 * sizeof *z);
-    const x3pio_type type = types[n % 4];
-    const x3pio_timestamp date = {2026, 3, 4, 12, 30, n, 0, true, 60};
-    bool ok = z != NULL && x3pio_document_create(&doc) == X3PIO_OK;
-    ok = ok
-         && x3pio_document_set_feature_surface(
-                doc, 40, 30, 1e-6, 1e-6, type,
-                type == X3PIO_TYPE_FLOAT || type == X3PIO_TYPE_DOUBLE
-                    ? 1.0
-                    : X3PIO_AUTO_INCREMENT,
-                1)
-                == X3PIO_OK
-         && x3pio_document_set_date(doc, &date) == X3PIO_OK
-         && x3pio_document_set_probing_type(doc, X3PIO_PROBING_SOFTWARE)
-                == X3PIO_OK
-         && x3pio_document_set_comment(doc, "decimal 1.5 and more") == X3PIO_OK;
+    if (z == NULL)
+    {
+        return false;
+    }
+    x3pio_info info = x3pio_surface(40, 30, 1e-6, 1e-6, types[n % 4]);
+    x3pio_metadata metadata = {0};
+    metadata.date = (x3pio_time){2026, 3, 4, 12, 30, n, 0, true, 60};
+    metadata.probing = X3PIO_SOFTWARE;
+    metadata.comment = "decimal 1.5 and more";
+    info.metadata = &metadata;
+    heights_of(n, z);
+    const x3pio_write_options options = {text, 0};
+    const x3pio_const_buffers from = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    x3pio_writer *writer = NULL;
+    const bool ok =
+        x3pio_create_memory_into(&info, &options, out, &writer) == X3PIO_OK
+        && x3pio_write(writer, X3PIO_VIEW, &from, 40 * 30) == X3PIO_OK
+        && x3pio_finish(writer) == X3PIO_OK;
+    x3pio_writer_close(writer);
+    free(z);
+    return ok;
+}
+
+/* Reads the heights of an open file and compares them with those of thread n.
+ */
+static bool heights_match(x3pio_reader *reader, int n)
+{
+    double *z = malloc(40 * 30 * sizeof *z);
+    double *want = malloc(40 * 30 * sizeof *want);
+    const x3pio_buffers into = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    bool ok = z != NULL && want != NULL
+              && x3pio_read(reader, X3PIO_VIEW, NULL, &into) == X3PIO_OK;
     if (ok)
     {
-        heights_of(n, z);
-        ok = x3pio_writer_create(&writer) == X3PIO_OK
-             && x3pio_writer_set_storage(writer, storage) == X3PIO_OK
-             && create_in_buffer(writer, doc, out) == X3PIO_OK
-             && x3pio_write_z_matrix(writer,
-                                     x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z)
-                    == X3PIO_OK
-             && x3pio_end_file(writer) == X3PIO_OK;
+        heights_of(n, want);
+        for (size_t i = 0; i < 40 * 30; ++i)
+        {
+            /* Integers round to within half a step of the range. */
+            ok = ok && isnan(want[i]) == isnan(z[i])
+                 && (isnan(want[i]) || fabs(want[i] - z[i]) <= 2e-10);
+        }
     }
-    x3pio_writer_free(writer);
-    x3pio_document_free(doc);
     free(z);
+    free(want);
     return ok;
 }
 
@@ -89,83 +102,43 @@ static void *write_and_read(void *argument)
     j->ok = true;
     for (int round = 0; round < ROUNDS; ++round)
     {
-        const x3pio_storage storage =
-            round % 2 == 0 ? X3PIO_STORAGE_BINARY : X3PIO_STORAGE_TEXT;
+        const bool text = round % 2 != 0;
         x3pio_buffer out;
         x3pio_buffer_init(&out);
-        if (!build(j->n, storage, &out))
+        if (!build(j->n, text, &out))
         {
             j->ok = false;
         }
-        if (storage == X3PIO_STORAGE_BINARY && !same(&out, j->expected))
+        if (!text && !same(&out, j->expected))
         {
             j->ok = false;
         }
         x3pio_reader *reader = NULL;
-        if (x3pio_reader_create(&reader) != X3PIO_OK
-            || x3pio_open_memory(reader, out.data, out.size) != X3PIO_OK)
+        if (x3pio_open_memory(out.data, out.size, NULL, &reader, NULL)
+                != X3PIO_OK
+            || !heights_match(reader, j->n))
         {
             j->ok = false;
         }
-        else
-        {
-            double *z = malloc(40 * 30 * sizeof *z);
-            double *want = malloc(40 * 30 * sizeof *want);
-            heights_of(j->n, want);
-            if (x3pio_read_z_matrix(reader,
-                                    x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z)
-                != X3PIO_OK)
-            {
-                j->ok = false;
-            }
-            else
-            {
-                for (size_t i = 0; i < 40 * 30; ++i)
-                {
-                    if (isnan(want[i]) != isnan(z[i])
-                        || (!isnan(want[i])
-                            && fabs(want[i] - z[i]) > 1e-6 * 2e-4))
-                    {
-                        j->ok = false;
-                    }
-                }
-            }
-            free(z);
-            free(want);
-        }
-        x3pio_reader_free(reader);
+        x3pio_reader_close(reader);
         /* A file of its own on disk. */
+        const x3pio_info info = x3pio_surface(4, 3, 1e-6, 1e-6, X3PIO_FLOAT);
+        float z[12] = {0};
+        const x3pio_const_buffers from = {.z = CHANNEL(z, X3PIO_FLOAT)};
         x3pio_writer *writer = NULL;
-        x3pio_document *doc = NULL;
-        if (x3pio_writer_create(&writer) != X3PIO_OK
-            || x3pio_document_create(&doc) != X3PIO_OK
-            || x3pio_document_set_feature_surface(doc, 4, 3, 1e-6, 1e-6,
-                                                  X3PIO_TYPE_FLOAT, 1.0, 1)
-                   != X3PIO_OK
-            || x3pio_create_file(writer, j->path, doc) != X3PIO_OK)
+        if (x3pio_create_file(j->path, &info, NULL, &writer, NULL) != X3PIO_OK
+            || x3pio_write(writer, X3PIO_VIEW, &from, 12) != X3PIO_OK
+            || x3pio_finish(writer) != X3PIO_OK)
         {
             j->ok = false;
         }
-        else
-        {
-            double z[12] = {0};
-            if (x3pio_write_z_matrix(writer,
-                                     x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z)
-                    != X3PIO_OK
-                || x3pio_end_file(writer) != X3PIO_OK)
-            {
-                j->ok = false;
-            }
-        }
-        x3pio_writer_free(writer);
-        x3pio_document_free(doc);
+        x3pio_writer_close(writer);
         x3pio_reader *again = NULL;
-        if (x3pio_reader_create(&again) != X3PIO_OK
-            || x3pio_open_file(again, j->path) != X3PIO_OK)
+        if (x3pio_open_file(j->path, NULL, &again, NULL) != X3PIO_OK)
         {
             j->ok = false;
         }
-        x3pio_reader_free(again);
+        x3pio_reader_close(again);
         remove(j->path);
         x3pio_buffer_free(&out);
     }
@@ -180,7 +153,7 @@ static void test_different_files(void)
     for (int n = 0; n < THREADS; ++n)
     {
         x3pio_buffer_init(&expected[n]);
-        CHECK(build(n, X3PIO_STORAGE_BINARY, &expected[n]));
+        CHECK(build(n, false, &expected[n]));
         snprintf(paths[n], sizeof paths[n], "test_threads_%d.x3p", n);
         jobs[n] = (job){&expected[n], paths[n], n, false};
     }
@@ -212,39 +185,15 @@ static void *read_shared(void *argument)
     for (int round = 0; round < ROUNDS * 4; ++round)
     {
         x3pio_reader *reader = NULL;
-        if (x3pio_reader_create(&reader) != X3PIO_OK)
-        {
-            s->ok = false;
-            break;
-        }
         const x3pio_status opened =
-            s->from_file
-                ? x3pio_open_file(reader, s->path)
-                : x3pio_open_memory(reader, s->bytes->data, s->bytes->size);
-        double *z = malloc(40 * 30 * sizeof *z);
-        double *want = malloc(40 * 30 * sizeof *want);
-        heights_of(1, want);
-        if (opened != X3PIO_OK
-            || x3pio_read_z_matrix(reader,
-                                   x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z)
-                   != X3PIO_OK)
+            s->from_file ? x3pio_open_file(s->path, NULL, &reader, NULL)
+                         : x3pio_open_memory(s->bytes->data, s->bytes->size,
+                                             NULL, &reader, NULL);
+        if (opened != X3PIO_OK || !heights_match(reader, 1))
         {
             s->ok = false;
         }
-        else
-        {
-            for (size_t i = 0; i < 40 * 30; ++i)
-            {
-                if (isnan(want[i]) != isnan(z[i])
-                    || (!isnan(want[i]) && fabs(want[i] - z[i]) > 1e-12))
-                {
-                    s->ok = false;
-                }
-            }
-        }
-        free(z);
-        free(want);
-        x3pio_reader_free(reader);
+        x3pio_reader_close(reader);
     }
     return NULL;
 }
@@ -253,7 +202,7 @@ static void test_same_file(void)
 {
     x3pio_buffer bytes;
     x3pio_buffer_init(&bytes);
-    CHECK(build(1, X3PIO_STORAGE_BINARY, &bytes));
+    CHECK(build(1, false, &bytes));
     const char *path = "test_threads_shared.x3p";
     FILE *file = fopen(path, "wb");
     CHECK(file != NULL);
@@ -284,13 +233,13 @@ static void *clock_and_text(void *argument)
     *ok = true;
     for (int i = 0; i < 200; ++i)
     {
-        x3pio_timestamp now;
-        if (x3pio_timestamp_now(&now) != X3PIO_OK || now.year < 2026)
+        x3pio_time now;
+        if (x3pio_time_now(&now) != X3PIO_OK || now.year < 2026)
         {
             *ok = false;
         }
         char text[64];
-        if (x3pio_timestamp_format(&now, text, sizeof text) == 0)
+        if (x3pio_time_format(&now, text, sizeof text) == 0)
         {
             *ok = false;
         }
@@ -303,7 +252,7 @@ static void test_locale(void)
 {
     x3pio_buffer in_c;
     x3pio_buffer_init(&in_c);
-    CHECK(build(2, X3PIO_STORAGE_TEXT, &in_c));
+    CHECK(build(2, true, &in_c));
 
     const char *old = setlocale(LC_ALL, NULL);
     char saved[64];
@@ -319,23 +268,11 @@ static void test_locale(void)
     {
         x3pio_buffer in_comma;
         x3pio_buffer_init(&in_comma);
-        CHECK(build(2, X3PIO_STORAGE_TEXT, &in_comma));
+        CHECK(build(2, true, &in_comma));
         CHECK(same(&in_c, &in_comma));
-        x3pio_reader *reader = NULL;
-        CHECK_OK(x3pio_reader_create(&reader));
-        CHECK_OK(x3pio_open_memory(reader, in_c.data, in_c.size));
-        double *z = malloc(40 * 30 * sizeof *z);
-        double *want = malloc(40 * 30 * sizeof *want);
-        heights_of(2, want);
-        CHECK_OK(x3pio_read_z_matrix(
-            reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z));
-        for (size_t i = 0; i < 40 * 30; ++i)
-        {
-            CHECK(isnan(want[i]) == isnan(z[i]));
-        }
-        free(z);
-        free(want);
-        x3pio_reader_free(reader);
+        x3pio_reader *reader = open_bytes(&in_c);
+        CHECK(heights_match(reader, 2));
+        x3pio_reader_close(reader);
         x3pio_buffer_free(&in_comma);
         setlocale(LC_ALL, saved);
     }

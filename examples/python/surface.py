@@ -35,29 +35,46 @@ from ctypes.util import find_library
 
 # The values of the enumerations of <x3pio/types.h>.
 X3PIO_OK = 0
-X3PIO_TYPE_FLOAT = 6
-X3PIO_TYPE_DOUBLE = 7
+X3PIO_FLOAT = 2
+X3PIO_DOUBLE = 3
+X3PIO_VIEW = 1
 
 
-class Layout(Structure):
-    """x3pio_layout: how a matrix of numbers lies in memory."""
+class Axis(Structure):
+    """x3pio_axis: how the file stores one coordinate."""
+
+    _fields_ = [("incremental", c_bool), ("type", c_int), ("increment", c_double)]
+
+
+class Transformation(Structure):
+    """x3pio_transformation: the pose of the view in the global system."""
+
+    _fields_ = [("rotation", c_double * 9), ("offset", c_double * 3)]
+
+
+class Info(Structure):
+    """x3pio_info: the description of a file."""
 
     _fields_ = [
-        ("type", c_int),
-        ("element_stride", c_ssize_t),
-        ("row_stride", c_ssize_t),
+        ("revision", c_int),
+        ("feature", c_int),
+        ("size", c_size_t * 3),
+        ("axes", Axis * 3),
+        ("transformation", Transformation),
+        ("metadata", c_void_p),
     ]
 
 
-class Dimensions(Structure):
-    """x3pio_dimensions: the number of points."""
+class Channel(Structure):
+    """x3pio_channel: one number per point in the memory of the program."""
 
-    _fields_ = [
-        ("size_x", c_size_t),
-        ("size_y", c_size_t),
-        ("size_z", c_size_t),
-        ("list", c_bool),
-    ]
+    _fields_ = [("data", c_void_p), ("type", c_int), ("stride", c_ssize_t * 3)]
+
+
+class Buffers(Structure):
+    """x3pio_buffers: the channels of a read or a write."""
+
+    _fields_ = [("x", Channel), ("y", Channel), ("z", Channel), ("valid", Channel)]
 
 
 def load_library(argument):
@@ -74,34 +91,32 @@ def load_library(argument):
         function.argtypes = argtypes
 
     handle = c_void_p
-    declare("x3pio_document_create", c_int, POINTER(handle))
-    declare("x3pio_document_free", None, handle)
+    declare("x3pio_surface", Info, c_size_t, c_size_t, c_double, c_double, c_int)
     declare(
-        "x3pio_document_set_feature_surface",
+        "x3pio_create_file",
         c_int,
-        handle,
-        c_size_t,
-        c_size_t,
-        c_double,
-        c_double,
-        c_int,
-        c_double,
-        c_size_t,
+        c_char_p,
+        POINTER(Info),
+        c_void_p,
+        POINTER(handle),
+        POINTER(c_char_p),
     )
-    declare("x3pio_document_get_dimensions", c_int, handle, POINTER(Dimensions))
-    declare("x3pio_layout_packed", POINTER(Layout), c_int)
-    declare("x3pio_writer_create", c_int, POINTER(handle))
-    declare("x3pio_writer_free", None, handle)
-    declare("x3pio_create_file", c_int, handle, c_char_p, handle)
-    declare("x3pio_write_z_matrix", c_int, handle, POINTER(Layout), c_void_p)
-    declare("x3pio_end_file", c_int, handle)
-    declare("x3pio_writer_error_message", c_char_p, handle)
-    declare("x3pio_reader_create", c_int, POINTER(handle))
-    declare("x3pio_reader_free", None, handle)
-    declare("x3pio_open_file", c_int, handle, c_char_p)
-    declare("x3pio_reader_document", handle, handle)
-    declare("x3pio_read_z_matrix", c_int, handle, POINTER(Layout), c_void_p)
-    declare("x3pio_reader_error_message", c_char_p, handle)
+    declare("x3pio_write", c_int, handle, c_int, POINTER(Buffers), c_size_t)
+    declare("x3pio_finish", c_int, handle)
+    declare("x3pio_writer_message", c_char_p, handle)
+    declare("x3pio_writer_close", None, handle)
+    declare(
+        "x3pio_open_file",
+        c_int,
+        c_char_p,
+        c_void_p,
+        POINTER(handle),
+        POINTER(c_char_p),
+    )
+    declare("x3pio_reader_info", POINTER(Info), handle)
+    declare("x3pio_read", c_int, handle, c_int, c_void_p, POINTER(Buffers))
+    declare("x3pio_reader_message", c_char_p, handle)
+    declare("x3pio_reader_close", None, handle)
     return lib
 
 
@@ -111,62 +126,55 @@ def check(status, message=b""):
         raise RuntimeError(text)
 
 
+def z_channel(numbers, type_):
+    """Buffers with the z coordinates bound to an array, packed."""
+    buffers = Buffers()
+    address, _ = numbers.buffer_info()
+    buffers.z.data = address
+    buffers.z.type = type_
+    return buffers
+
+
 def write_surface(lib, path, columns, rows, heights):
     """Writes the z coordinates, a run along u after the other, in metres."""
-    document = c_void_p()
-    check(lib.x3pio_document_create(byref(document)))
+    # A surface of floats: the points lie 1 micrometre apart.
+    info = lib.x3pio_surface(columns, rows, 1e-6, 1e-6, X3PIO_FLOAT)
     writer = c_void_p()
+    message = c_char_p()
+    check(
+        lib.x3pio_create_file(
+            path.encode(), byref(info), None, byref(writer), byref(message)
+        ),
+        message.value,
+    )
     try:
-        # A surface of floats: the points lie 1 micrometre apart.
-        check(
-            lib.x3pio_document_set_feature_surface(
-                document, columns, rows, 1e-6, 1e-6, X3PIO_TYPE_FLOAT, 1.0, 1
-            )
-        )
-        check(lib.x3pio_writer_create(byref(writer)))
-        check(
-            lib.x3pio_create_file(writer, path.encode(), document),
-            lib.x3pio_writer_error_message(writer),
-        )
-        # The buffer is an array of floats that follow each other.
-        address, _ = heights.buffer_info()
-        layout = lib.x3pio_layout_packed(X3PIO_TYPE_FLOAT)
-        check(
-            lib.x3pio_write_z_matrix(writer, layout, address),
-            lib.x3pio_writer_error_message(writer),
-        )
-        check(lib.x3pio_end_file(writer), lib.x3pio_writer_error_message(writer))
+        buffers = z_channel(heights, X3PIO_FLOAT)
+        status = lib.x3pio_write(writer, X3PIO_VIEW, byref(buffers), len(heights))
+        check(status, lib.x3pio_writer_message(writer))
+        check(lib.x3pio_finish(writer), lib.x3pio_writer_message(writer))
     finally:
-        if writer:
-            lib.x3pio_writer_free(writer)
-        lib.x3pio_document_free(document)
+        lib.x3pio_writer_close(writer)
 
 
 def read_surface(lib, path):
-    """Returns size_x, size_y and the z coordinates as an array of doubles."""
+    """Returns the columns, the rows and the z coordinates as doubles."""
     reader = c_void_p()
-    check(lib.x3pio_reader_create(byref(reader)))
+    message = c_char_p()
+    check(
+        lib.x3pio_open_file(path.encode(), None, byref(reader), byref(message)),
+        message.value,
+    )
     try:
-        check(
-            lib.x3pio_open_file(reader, path.encode()),
-            lib.x3pio_reader_error_message(reader),
-        )
-        # The document is available when the file is open: the program
+        # The description is available when the file is open: the program
         # allocates the buffer and the library fills it.
-        dimensions = Dimensions()
-        document = lib.x3pio_reader_document(reader)
-        check(lib.x3pio_document_get_dimensions(document, byref(dimensions)))
-        count = dimensions.size_x * dimensions.size_y * dimensions.size_z
-        heights = array("d", bytes(8 * count))
-        address, _ = heights.buffer_info()
-        layout = lib.x3pio_layout_packed(X3PIO_TYPE_DOUBLE)
-        check(
-            lib.x3pio_read_z_matrix(reader, layout, address),
-            lib.x3pio_reader_error_message(reader),
-        )
-        return dimensions.size_x, dimensions.size_y, heights
+        size = lib.x3pio_reader_info(reader).contents.size
+        heights = array("d", bytes(8 * size[0] * size[1] * size[2]))
+        buffers = z_channel(heights, X3PIO_DOUBLE)
+        status = lib.x3pio_read(reader, X3PIO_VIEW, None, byref(buffers))
+        check(status, lib.x3pio_reader_message(reader))
+        return size[0], size[1], heights
     finally:
-        lib.x3pio_reader_free(reader)
+        lib.x3pio_reader_close(reader)
 
 
 def main(arguments):

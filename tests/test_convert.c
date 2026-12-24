@@ -4,240 +4,154 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* The conversion between the stored values of the program and metres: the
- * mask, the types of an axis, the layout of the output, the arguments, and
- * more values than a block. */
+/* x3pio_convert() and x3pio_suggest_increment(), through the public headers. */
 
-#include "check.h"
+#include "helpers.h"
 
-#include <x3pio/convert.h>
-
-#include <math.h>
 #include <stdint.h>
 
-static x3pio_axis absolute_axis(x3pio_type storage, double increment)
+/* A surface of 3 x 2 points with integers for z. */
+static x3pio_info surface(void)
 {
-    return (x3pio_axis){X3PIO_AXIS_ABSOLUTE, storage, increment};
+    x3pio_info info = x3pio_surface(3, 2, 2e-6, 3e-6, X3PIO_INT16);
+    info.axes[2].increment = 1e-9;
+    return info;
 }
 
-static void test_decode(void)
+static void test_to_view(void)
 {
-    /* A quarter is exact in a double, so the results are compared exactly. */
-    const x3pio_axis axis = absolute_axis(X3PIO_TYPE_INT16, 0.25);
-    const int16_t counts[5] = {4, -8, 100, 7, 0};
-    const unsigned char valid[5] = {1, 1, 0, 2, 0};
-    double metres[5];
-    const x3pio_layout *packed = x3pio_layout_packed(X3PIO_TYPE_DOUBLE);
+    const x3pio_info info = surface();
+    const int16_t counts[6] = {1, 2, 3, 4, 5, 6};
+    const unsigned char mask[6] = {1, 1, 0, 1, 1, 1};
+    double x[6];
+    double y[6];
+    float z[6];
+    unsigned char valid[6];
+    const x3pio_const_buffers src = {.z = CHANNEL(counts, X3PIO_INT16),
+                                     .valid = CHANNEL(mask, X3PIO_UINT8)};
+    const x3pio_buffers dst = {.x = CHANNEL(x, X3PIO_DOUBLE),
+                               .y = CHANNEL(y, X3PIO_DOUBLE),
+                               .z = CHANNEL(z, X3PIO_FLOAT),
+                               .valid = CHANNEL(valid, X3PIO_UINT8)};
+    CHECK_OK(x3pio_convert(&info, NULL, X3PIO_STORED, &src, X3PIO_VIEW, &dst));
+    CHECK(equals(x[2], 4e-6) && equals(x[3], 0.0));
+    CHECK(equals(y[2], 0.0) && equals(y[3], 3e-6));
+    CHECK_NEAR(z[0], 1e-9, 1e-15);
+    CHECK(isnan(z[2]) && valid[2] == 0 && valid[3] == 1);
 
-    CHECK_OK(x3pio_decode_values(&axis, counts, NULL, 5, packed, metres));
-    CHECK(equals(metres[0], 1.0) && equals(metres[1], -2.0)
-          && equals(metres[2], 25.0) && equals(metres[3], 1.75)
-          && equals(metres[4], 0.0));
-
-    /* A point that was not measured is NaN, whatever the file stored. */
-    CHECK_OK(x3pio_decode_values(&axis, counts, valid, 5, packed, metres));
-    CHECK(equals(metres[0], 1.0) && equals(metres[1], -2.0) && isnan(metres[2])
-          && equals(metres[3], 1.75) && isnan(metres[4]));
-
-    /* No points is nothing to do. */
-    CHECK_OK(x3pio_decode_values(&axis, counts, valid, 0, packed, metres));
-
-    /* The other stored types. */
-    const int32_t wide[2] = {-3, 1000000};
-    const x3pio_axis axis32 = absolute_axis(X3PIO_TYPE_INT32, 0.5);
-    CHECK_OK(x3pio_decode_values(&axis32, wide, NULL, 2, packed, metres));
-    CHECK(equals(metres[0], -1.5) && equals(metres[1], 500000.0));
-
-    const float floats[3] = {1.5F, NAN, -2.0F};
-    const x3pio_axis axisf = absolute_axis(X3PIO_TYPE_FLOAT, 2.0);
-    CHECK_OK(x3pio_decode_values(&axisf, floats, NULL, 3, packed, metres));
-    CHECK(equals(metres[0], 3.0) && isnan(metres[1])
-          && equals(metres[2], -4.0));
-
-    const double doubles[2] = {0.125, -8.0};
-    const x3pio_axis axisd = absolute_axis(X3PIO_TYPE_DOUBLE, 1.0);
-    CHECK_OK(x3pio_decode_values(&axisd, doubles, NULL, 2, packed, metres));
-    CHECK(equals(metres[0], 0.125) && equals(metres[1], -8.0));
+    /* And back: the point that was not measured is 0 in integers. */
+    int16_t back[6];
+    const float *const view = z;
+    const x3pio_const_buffers metres = {.z = CHANNEL(view, X3PIO_FLOAT)};
+    const x3pio_buffers stored = {.z = CHANNEL(back, X3PIO_INT16),
+                                  .valid = CHANNEL(valid, X3PIO_UINT8)};
+    CHECK_OK(
+        x3pio_convert(&info, NULL, X3PIO_VIEW, &metres, X3PIO_STORED, &stored));
+    CHECK(back[0] == 1 && back[2] == 0 && back[5] == 6 && valid[2] == 0);
 }
 
-static void test_output_layout(void)
+static void test_region(void)
 {
-    /* The metres go into a member of an array of structures. */
-    typedef struct record
-    {
-        float metres;
-        int tag;
-    } record;
-    record records[3] = {{0.0F, 7}, {0.0F, 8}, {0.0F, 9}};
-    const x3pio_axis axis = absolute_axis(X3PIO_TYPE_INT16, 0.5);
-    const int16_t counts[3] = {2, 4, 6};
-    const x3pio_layout layout =
-        x3pio_layout_strided(X3PIO_TYPE_FLOAT, (ptrdiff_t)sizeof(record));
-    CHECK(layout.type == X3PIO_TYPE_FLOAT);
-    CHECK(layout.element_stride == (ptrdiff_t)sizeof(record));
-    CHECK(layout.row_stride == 0);
-    CHECK_OK(x3pio_decode_values(&axis, counts, NULL, 3, &layout,
-                                 &records[0].metres));
-    CHECK(equals(records[0].metres, 1.0) && equals(records[1].metres, 2.0)
-          && equals(records[2].metres, 3.0));
-    CHECK(records[0].tag == 7 && records[1].tag == 8 && records[2].tag == 9);
+    const x3pio_info info = surface();
+    const int16_t counts[2] = {7, 8};
+    double x[2];
+    double z[2];
+    const x3pio_const_buffers src = {.z = CHANNEL(counts, X3PIO_INT16)};
+    const x3pio_buffers dst = {.x = CHANNEL(x, X3PIO_DOUBLE),
+                               .z = CHANNEL(z, X3PIO_DOUBLE)};
+    const x3pio_region region = {{1, 1, 0}, {2, 1, 1}};
+    CHECK_OK(
+        x3pio_convert(&info, &region, X3PIO_STORED, &src, X3PIO_VIEW, &dst));
+    CHECK(equals(x[0], 2e-6) && equals(x[1], 4e-6));
+    CHECK_NEAR(z[1], 8e-9, 1e-18);
 }
 
-static void test_encode(void)
+static void test_global(void)
 {
-    const x3pio_axis axis = absolute_axis(X3PIO_TYPE_INT16, 0.25);
-    const double metres[4] = {1.0, NAN, -2.0, 0.26};
-    int16_t counts[4] = {99, 99, 99, 99};
-    unsigned char valid[4] = {9, 9, 9, 9};
-    const x3pio_layout *packed = x3pio_layout_packed(X3PIO_TYPE_DOUBLE);
+    /* A quarter turn about z and a shift. */
+    x3pio_info info = surface();
+    const double axis[3] = {0, 0, 1};
+    CHECK_OK(x3pio_from_axis_angle(axis, acos(-1.0) / 2, &info.transformation));
+    info.transformation.offset[0] = 1.0;
+    const int16_t counts[6] = {1, 2, 3, 4, 5, 6};
+    double g[3][6];
+    const x3pio_const_buffers src = {.z = CHANNEL(counts, X3PIO_INT16)};
+    const x3pio_buffers dst = {.x = CHANNEL(g[0], X3PIO_DOUBLE),
+                               .y = CHANNEL(g[1], X3PIO_DOUBLE),
+                               .z = CHANNEL(g[2], X3PIO_DOUBLE)};
+    CHECK_OK(
+        x3pio_convert(&info, NULL, X3PIO_STORED, &src, X3PIO_GLOBAL, &dst));
+    CHECK_NEAR(g[0][4], 1.0 - 3e-6, 1e-15);
+    CHECK_NEAR(g[1][4], 2e-6, 1e-18);
+    CHECK_NEAR(g[2][4], 5e-9, 1e-18);
 
-    CHECK_OK(x3pio_encode_values(&axis, metres, 4, packed, counts, valid));
-    /* A NaN has no value in a file of integers: it is 0 there, and the mask
-     * keeps it. 0.26 is rounded to the nearest count. */
-    CHECK(counts[0] == 4 && counts[1] == 0 && counts[2] == -8
-          && counts[3] == 1);
-    CHECK(valid[0] == 1 && valid[1] == 0 && valid[2] == 1 && valid[3] == 1);
-
-    /* Back to metres with the mask, the NaN is back. */
-    double back[4];
-    CHECK_OK(x3pio_decode_values(&axis, counts, valid, 4, packed, back));
-    CHECK(equals(back[0], 1.0) && isnan(back[1]) && equals(back[2], -2.0)
-          && equals(back[3], 0.25));
-
-    /* The mask is optional. */
-    counts[1] = 99;
-    CHECK_OK(x3pio_encode_values(&axis, metres, 4, packed, counts, NULL));
-    CHECK(counts[1] == 0);
-
-    /* A file of floats keeps the NaN itself. */
-    const x3pio_axis axisf = absolute_axis(X3PIO_TYPE_FLOAT, 0.5);
-    float floats[4] = {0};
-    CHECK_OK(x3pio_encode_values(&axisf, metres, 4, packed, floats, valid));
-    CHECK(equals(floats[0], 2.0) && isnan(floats[1]) && equals(floats[2], -4.0)
-          && valid[1] == 0 && valid[0] == 1);
-
-    /* Metres of floats. */
-    const float single[2] = {1.0F, 2.0F};
-    int16_t two[2];
-    CHECK_OK(x3pio_encode_values(
-        &axis, single, 2, x3pio_layout_packed(X3PIO_TYPE_FLOAT), two, NULL));
-    CHECK(two[0] == 4 && two[1] == 8);
-}
-
-static void test_many_values(void)
-{
-    /* More values than a block, with a mask that changes. */
-    enum
-    {
-        COUNT = 1000
-    };
-    static int16_t counts[COUNT];
-    static unsigned char valid[COUNT];
-    static double metres[COUNT];
-    const x3pio_axis axis = absolute_axis(X3PIO_TYPE_INT16, 0.5);
-    for (int i = 0; i < COUNT; ++i)
-    {
-        counts[i] = (int16_t)(i - 500);
-        valid[i] = (unsigned char)(i % 3 != 0);
-    }
-    CHECK_OK(x3pio_decode_values(&axis, counts, valid, COUNT,
-                                 x3pio_layout_packed(X3PIO_TYPE_DOUBLE),
-                                 metres));
-    bool all = true;
-    for (int i = 0; i < COUNT; ++i)
-    {
-        all = all
-              && (valid[i] != 0 ? equals(metres[i], 0.5 * (double)(i - 500))
-                                : isnan(metres[i]));
-    }
-    CHECK(all);
-
-    static int16_t again[COUNT];
-    static unsigned char mask[COUNT];
-    CHECK_OK(x3pio_encode_values(&axis, metres, COUNT,
-                                 x3pio_layout_packed(X3PIO_TYPE_DOUBLE), again,
-                                 mask));
-    all = true;
-    for (int i = 0; i < COUNT; ++i)
-    {
-        all = all && mask[i] == valid[i]
-              && (valid[i] != 0 ? again[i] == counts[i] : again[i] == 0);
-    }
-    CHECK(all);
+    /* The way back needs all the coordinates that the rotation mixes. */
+    double z[6];
+    const x3pio_buffers view = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    const double *const gz = g[2];
+    const x3pio_const_buffers only_z = {.z = CHANNEL(gz, X3PIO_DOUBLE)};
+    CHECK_OK(
+        x3pio_convert(&info, NULL, X3PIO_GLOBAL, &only_z, X3PIO_VIEW, &view));
+    CHECK_NEAR(z[4], 5e-9, 1e-18);
+    const double about_x[3] = {1, 0, 0};
+    CHECK_OK(x3pio_from_axis_angle(about_x, 0.1, &info.transformation));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_convert(&info, NULL, X3PIO_GLOBAL,
+                                                   &only_z, X3PIO_VIEW, &view));
 }
 
 static void test_arguments(void)
 {
-    const x3pio_axis axis = absolute_axis(X3PIO_TYPE_INT16, 0.25);
-    const int16_t counts[2] = {1, 2};
-    double metres[2];
-    int16_t stored[2];
-    const x3pio_layout *packed = x3pio_layout_packed(X3PIO_TYPE_DOUBLE);
+    x3pio_info info = surface();
+    const int16_t counts[6] = {0};
+    double z[6];
+    int16_t narrow[6];
+    const x3pio_const_buffers src = {.z = CHANNEL(counts, X3PIO_INT16)};
+    const x3pio_buffers dst = {.z = CHANNEL(z, X3PIO_DOUBLE)};
+    const x3pio_buffers none = {0};
+    const x3pio_buffers x_stored = {.x = CHANNEL(narrow, X3PIO_INT16)};
+    const x3pio_buffers wrong_type = {.z = CHANNEL(narrow, X3PIO_INT16)};
+    const x3pio_const_buffers empty = {0};
+    const x3pio_region outside = {{2, 0, 0}, {2, 1, 1}};
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_convert(NULL, NULL, X3PIO_STORED,
+                                                   &src, X3PIO_VIEW, &dst));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_convert(&info, NULL, (x3pio_values)7,
+                                                   &src, X3PIO_VIEW, &dst));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_convert(&info, NULL, X3PIO_STORED,
+                                                   &src, X3PIO_VIEW, &none));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_convert(&info, NULL, X3PIO_STORED, &src, X3PIO_STORED,
+                               &x_stored));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
+                 x3pio_convert(&info, NULL, X3PIO_STORED, &src, X3PIO_VIEW,
+                               &wrong_type));
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_convert(&info, NULL, X3PIO_STORED,
+                                                   &empty, X3PIO_VIEW, &dst));
+    CHECK_STATUS(
+        X3PIO_ERR_ARGUMENT,
+        x3pio_convert(&info, &outside, X3PIO_STORED, &src, X3PIO_VIEW, &dst));
+    info.size[0] = 0;
+    CHECK_STATUS(X3PIO_ERR_ARGUMENT, x3pio_convert(&info, NULL, X3PIO_STORED,
+                                                   &src, X3PIO_VIEW, &dst));
+}
 
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_decode_values(NULL, counts, NULL, 2, packed, metres));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_decode_values(&axis, NULL, NULL, 2, packed, metres));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_decode_values(&axis, counts, NULL, 2, NULL, metres));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_decode_values(&axis, counts, NULL, 2, packed, NULL));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_encode_values(NULL, metres, 2, packed, stored, NULL));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_encode_values(&axis, NULL, 2, packed, stored, NULL));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_encode_values(&axis, metres, 2, NULL, stored, NULL));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_encode_values(&axis, metres, 2, packed, NULL, NULL));
-
-    /* The metres are floats or doubles. */
-    const x3pio_layout *integers = x3pio_layout_packed(X3PIO_TYPE_INT16);
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_decode_values(&axis, counts, NULL, 2, integers, metres));
-    CHECK_STATUS(X3PIO_ERR_ARGUMENT,
-                 x3pio_encode_values(&axis, metres, 2, integers, stored, NULL));
-
-    /* The axis is an absolute one that has an increment and a stored type. */
-    const x3pio_axis incremental = {X3PIO_AXIS_INCREMENTAL, X3PIO_TYPE_DOUBLE,
-                                    1.0};
-    const x3pio_axis automatic =
-        absolute_axis(X3PIO_TYPE_INT16, X3PIO_AUTO_INCREMENT);
-    const x3pio_axis negative = absolute_axis(X3PIO_TYPE_INT16, -1.0);
-    const x3pio_axis not_a_number = absolute_axis(X3PIO_TYPE_INT16, NAN);
-    const x3pio_axis bytes = absolute_axis(X3PIO_TYPE_UINT8, 1.0);
-    const x3pio_axis *invalid[] = {&incremental, &automatic, &negative,
-                                   &not_a_number, &bytes};
-    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i)
-    {
-        CHECK_STATUS(
-            X3PIO_ERR_ARGUMENT,
-            x3pio_decode_values(invalid[i], counts, NULL, 2, packed, metres));
-        CHECK_STATUS(
-            X3PIO_ERR_ARGUMENT,
-            x3pio_encode_values(invalid[i], metres, 2, packed, stored, NULL));
-    }
-
-    /* A coordinate has to fit the type of the axis. */
-    const double far[1] = {1e6};
-    int16_t one[1];
-    CHECK_STATUS(X3PIO_ERR_RANGE,
-                 x3pio_encode_values(&axis, far, 1, packed, one, NULL));
-    const int32_t large[1] = {2000000000};
-    const x3pio_axis axis32 = absolute_axis(X3PIO_TYPE_INT32, 1e30);
-    float small[1];
-    CHECK_STATUS(X3PIO_ERR_RANGE,
-                 x3pio_decode_values(&axis32, large, NULL, 1,
-                                     x3pio_layout_packed(X3PIO_TYPE_FLOAT),
-                                     small));
+static void test_increment(void)
+{
+    CHECK_NEAR(x3pio_suggest_increment(X3PIO_INT16, -1e-3, 2e-3),
+               2e-3 / 32767.0, 1e-20);
+    CHECK_NEAR(x3pio_suggest_increment(X3PIO_INT32, -3e-3, 2e-3),
+               3e-3 / 2147483647.0, 1e-24);
+    CHECK(equals(x3pio_suggest_increment(X3PIO_DOUBLE, -1, 1), 1.0));
+    CHECK(equals(x3pio_suggest_increment(X3PIO_INT16, 0, 0), 1.0));
+    CHECK(
+        equals(x3pio_suggest_increment(X3PIO_INT16, 0, (double)INFINITY), 1.0));
 }
 
 int main(void)
 {
-    test_decode();
-    test_output_layout();
-    test_encode();
-    test_many_values();
+    test_to_view();
+    test_region();
+    test_global();
     test_arguments();
+    test_increment();
     return finish_tests();
 }

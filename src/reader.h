@@ -13,9 +13,10 @@
 #define X3PIO_SRC_READER_H
 
 #include "common.h"
-#include "document.h"
+#include "info.h"
 #include "md5.h"
 #include "members.h"
+#include "xml.h"
 #include "zip.h"
 
 /** The largest member that is read whole: the validity bits and a checksum. */
@@ -35,12 +36,12 @@ struct x3pio_reader
 {
     /** The text of the last failure. */
     const char *message;
-    /** Whether checksums are checked. */
-    bool verify;
+    /** Whether x3pio_read() passes over a checksum that does not match. */
+    bool ignore_checksum;
+    /** The checksum that did not match while the file was opened, or null. */
+    const char *open_checksum;
     /** The number of points converted at a time. */
     size_t chunk;
-    /** Whether a file is open. */
-    bool opened;
 
     /** The path of the file that was opened by path, or null. */
     char *path;
@@ -48,8 +49,8 @@ struct x3pio_reader
     x3pio_zip_source source;
     /** The members of the container. */
     x3pio_member_index index;
-    /** The document of the file. */
-    x3pio_document *document;
+    /** The description of the file. */
+    x3pio_description description;
     /** The files of vendors. */
     x3pio_vendor_file *vendors;
     /** The number of files of vendors. */
@@ -61,64 +62,76 @@ struct x3pio_reader
     unsigned char *valid_bits;
     /** The number of bytes of `valid_bits`. */
     size_t valid_size;
-    /** The member with the binary points, open while they are read. */
+
+    /** The member with the points, binary or main.xml, open while the points
+     * are read. */
     x3pio_zip_entry *entry;
-    /** The number of points read or skipped. */
-    size_t points_read;
-    /** The checksum of the point data read so far. */
+    /** The Datum elements of the member, for points in main.xml. */
+    x3pio_datums *datums;
+    /** The index of the point that the member gives next. */
+    size_t position;
+    /** The checksum of the binary points read so far. */
     x3pio_md5 hash;
-    /** Whether an error in the middle of the points ended the reading. */
-    bool failed;
 
     /** The room for a chunk. */
     unsigned char *bytes;
-    double *raw[3];
     double *values[3];
-    double *flag_values;
+    double *mask;
     unsigned char *flags;
 };
 
 /**
- * Releases everything a reader holds for an open file, and returns it to the
- * state new.
- *
- * @param reader The reader.
- */
-void x3pio_reader_reset(x3pio_reader *reader);
-
-/**
- * Allocates the room for the conversion of a chunk. It is allocated when a file
- * is opened, so that reading allocates nothing.
- *
- * @param reader The reader, with a document.
- */
-x3pio_status x3pio_reader_prepare(x3pio_reader *reader);
-
-/**
- * Reads main.xml of the opened container into the document of the reader and
- * checks its checksum if the reader verifies.
+ * Reads main.xml of the opened container into the description of the reader
+ * and checks its checksum.
  *
  * @param[in,out] reader The reader, whose members are listed.
  * @retval X3PIO_ERR_FORMAT main.xml is damaged or not what the standard
  * allows.
- * @retval X3PIO_ERR_CHECKSUM The checksum of main.xml does not match.
  */
 x3pio_status x3pio_reader_load_document(x3pio_reader *reader);
 
 /**
- * Finds the binary files of the points and of their validity, and opens the
- * member of the points.
+ * Checks the checksum of main.xml against the checksum file.
  *
- * @param[in,out] reader The reader, whose document is read.
+ * @param[in,out] reader The reader.
+ * @param[in] computed The digest of main.xml.
+ * @retval X3PIO_ERR_CHECKSUM The checksum does not match.
+ */
+x3pio_status x3pio_reader_check_main(x3pio_reader *reader,
+                                     const char *computed);
+
+/**
+ * Checks the checksum of the validity bits, if the file states one.
+ *
+ * @retval X3PIO_ERR_CHECKSUM The checksum does not match.
+ */
+x3pio_status x3pio_reader_check_valid(x3pio_reader *reader);
+
+/**
+ * Finds the binary files of the points and of their validity.
+ *
+ * @param[in,out] reader The reader, whose description is read.
  */
 x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader);
 
 /**
- * Lists the files of vendors that the document registers and the container
- * holds.
+ * Lists the files of vendors that the file registers and the container holds.
  *
- * @param[in,out] reader The reader, whose document is read.
+ * @param[in,out] reader The reader, whose description is read.
  */
 x3pio_status x3pio_reader_find_vendor_files(x3pio_reader *reader);
+
+/** Reads a member from its start to its end and checks its CRC. */
+x3pio_status x3pio_reader_drain(x3pio_reader *reader, const char *stored,
+                                x3pio_md5 *hash);
+
+/** Closes the member of the points, so that the next read starts anew. */
+void x3pio_reader_rewind(x3pio_reader *reader);
+
+/**
+ * Reads all points that are left from the point `position` on, which checks
+ * their checksum.
+ */
+x3pio_status x3pio_reader_check_points(x3pio_reader *reader);
 
 #endif /* X3PIO_SRC_READER_H */

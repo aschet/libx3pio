@@ -1,4 +1,3 @@
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <math.h>
@@ -11,9 +10,9 @@
 
 /* A file can hold several layers of a surface. The layer, w, is the slowest
  * index of the points, so the layers follow each other in the file. A layer is
- * written or read by as many points as it has, and each call can name another
- * array: the images of an application are separate arrays. The layers come in
- * the order of the file. */
+ * written by as many points as it has, and each call can name another array:
+ * the images of an application are separate arrays. A region reads any layer
+ * alone. */
 int main(int argc, char **argv)
 {
     const char *path = argc > 1 ? argv[1] : "layers.x3p";
@@ -27,71 +26,54 @@ int main(int argc, char **argv)
         }
     }
 
-    x3pio_document *document = NULL;
-    x3pio_document_create(&document);
-    x3pio_document_set_feature_surface(document, COLUMNS, ROWS, 1e-6, 1e-6,
-                                       X3PIO_TYPE_FLOAT, 1.0, LAYERS);
-    x3pio_document_set_software_metadata(document, "layers", "1.0");
+    x3pio_info info = x3pio_surface(COLUMNS, ROWS, 1e-6, 1e-6, X3PIO_FLOAT);
+    info.size[2] = LAYERS;
     x3pio_writer *writer = NULL;
-    x3pio_writer_create(&writer);
-    x3pio_status status = x3pio_create_file(writer, path, document);
+    const char *message = NULL;
+    x3pio_status status =
+        x3pio_create_file(path, &info, NULL, &writer, &message);
+    if (status != X3PIO_OK)
+    {
+        fprintf(stderr, "%s\n", message);
+        return EXIT_FAILURE;
+    }
     for (size_t l = 0; status == X3PIO_OK && l < LAYERS; ++l)
     {
-        x3pio_const_fields from;
-        x3pio_const_fields_init(&from);
-        from.z = (x3pio_const_field){images[l],
-                                     *x3pio_layout_packed(X3PIO_TYPE_FLOAT)};
-        status = x3pio_write_points(writer, &from, (size_t)ROWS * COLUMNS);
+        const x3pio_const_buffers from = {.z = {images[l], X3PIO_FLOAT, {0}}};
+        status = x3pio_write(writer, X3PIO_VIEW, &from, (size_t)ROWS * COLUMNS);
     }
     if (status == X3PIO_OK)
     {
-        status = x3pio_end_file(writer);
+        status = x3pio_finish(writer);
     }
-    x3pio_writer_free(writer);
-    x3pio_document_free(document);
+    x3pio_writer_close(writer);
     if (status != X3PIO_OK)
     {
         return EXIT_FAILURE;
     }
 
+    /* The last layer alone. */
+    static float back[ROWS * COLUMNS];
     x3pio_reader *reader = NULL;
-    x3pio_reader_create(&reader);
-    status = x3pio_open_file(reader, path);
-    static float back[LAYERS][ROWS * COLUMNS];
-    for (size_t l = 0; status == X3PIO_OK && l < LAYERS; ++l)
+    status = x3pio_open_file(path, NULL, &reader, &message);
+    if (status != X3PIO_OK)
     {
-        x3pio_fields into;
-        x3pio_fields_init(&into);
-        into.z = (x3pio_field){back[l], *x3pio_layout_packed(X3PIO_TYPE_FLOAT)};
-        status = x3pio_read_points(reader, &into, (size_t)ROWS * COLUMNS);
-        if (status == X3PIO_OK)
-        {
-            printf("layer %zu: first z %g m\n", l, (double)back[l][1]);
-        }
+        fprintf(stderr, "%s\n", message);
+        return EXIT_FAILURE;
     }
-    x3pio_reader_free(reader);
-
-    /* The last layer alone: the others are skipped. They are read from the file
-     * and checked, but they are not delivered, so no array is needed for them.
-     */
-    x3pio_reader_create(&reader);
-    status = x3pio_open_file(reader, path);
-    if (status == X3PIO_OK)
     {
-        status =
-            x3pio_skip_points(reader, (size_t)(LAYERS - 1) * ROWS * COLUMNS);
+        const x3pio_region last = {{0, 0, LAYERS - 1}, {COLUMNS, ROWS, 1}};
+        const x3pio_buffers into = {.z = {back, X3PIO_FLOAT, {0}}};
+        status = x3pio_read(reader, X3PIO_VIEW, &last, &into);
     }
     if (status == X3PIO_OK)
     {
-        x3pio_fields into;
-        x3pio_fields_init(&into);
-        into.z = (x3pio_field){back[0], *x3pio_layout_packed(X3PIO_TYPE_FLOAT)};
-        status = x3pio_read_points(reader, &into, (size_t)ROWS * COLUMNS);
+        printf("the last layer: z %g m at (1, 0)\n", (double)back[1]);
     }
-    if (status == X3PIO_OK)
+    else
     {
-        printf("the last layer alone: first z %g m\n", (double)back[0][1]);
+        fprintf(stderr, "%s\n", x3pio_reader_message(reader));
     }
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -1,4 +1,3 @@
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <math.h>
@@ -13,38 +12,37 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     x3pio_reader *reader = NULL;
-    x3pio_reader_create(&reader);
-    x3pio_status status = x3pio_open_file(reader, argv[1]);
+    const char *message = NULL;
+    x3pio_status status = x3pio_open_file(argv[1], NULL, &reader, &message);
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s: %s\n", argv[1],
-                x3pio_reader_error_message(reader));
-        x3pio_reader_free(reader);
+        fprintf(stderr, "%s: %s\n", argv[1], message);
         return EXIT_FAILURE;
     }
 
-    /* The document is read when the file is opened, before any point. The
+    /* The description is read when the file is opened, before any point. The
      * program learns the size from it and allocates the buffer itself. */
-    const x3pio_document *document = x3pio_reader_document(reader);
-    const x3pio_dimensions size = x3pio_document_dimensions(document);
-    const size_t count = x3pio_document_point_count(document);
+    const x3pio_info *info = x3pio_reader_info(reader);
+    const size_t count = info->size[0] * info->size[1] * info->size[2];
     printf("%zu by %zu points in %zu layers, x step %g m, y step %g m\n",
-           size.size_x, size.size_y, size.size_z,
-           x3pio_document_axis(document, X3PIO_X).increment,
-           x3pio_document_axis(document, X3PIO_Y).increment);
-    printf("created by %s\n", x3pio_document_creator(document));
+           info->size[0], info->size[1], info->size[2], info->axes[0].increment,
+           info->axes[1].increment);
+    if (info->metadata != NULL)
+    {
+        printf("created by %s\n", info->metadata->creator);
+    }
 
     double *z = malloc(count * sizeof *z);
     if (z == NULL)
     {
-        x3pio_reader_free(reader);
+        x3pio_reader_close(reader);
         return EXIT_FAILURE;
     }
-    status =
-        x3pio_read_z_matrix(reader, x3pio_layout_packed(X3PIO_TYPE_DOUBLE), z);
+    const x3pio_buffers into = {.z = {z, X3PIO_DOUBLE, {0}}};
+    status = x3pio_read(reader, X3PIO_VIEW, NULL, &into);
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s\n", x3pio_reader_error_message(reader));
+        fprintf(stderr, "%s\n", x3pio_reader_message(reader));
     }
     else
     {
@@ -63,6 +61,6 @@ int main(int argc, char **argv)
                measured > 0 ? sum / (double)measured : 0.0);
     }
     free(z);
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -39,9 +39,26 @@ static x3pio_status find_link(x3pio_reader *reader, const char *link,
     return X3PIO_OK;
 }
 
+x3pio_status x3pio_reader_check_valid(x3pio_reader *reader)
+{
+    const char *stated = reader->description.valid_md5;
+    if (reader->valid_bits == NULL || stated == NULL || stated[0] == '\0')
+    {
+        return X3PIO_OK;
+    }
+    char computed[X3PIO_MD5_HEX_SIZE];
+    x3pio_md5_of(reader->valid_bits, reader->valid_size, computed);
+    if (!x3pio_md5_hex_equal(stated, computed))
+    {
+        return x3pio_fail(&reader->message, X3PIO_ERR_CHECKSUM,
+                          "The checksum of the validity file does not match");
+    }
+    return X3PIO_OK;
+}
+
 x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
 {
-    const x3pio_document *d = reader->document;
+    const x3pio_description *d = &reader->description;
     const char *point = NULL;
     x3pio_status status = find_link(reader, d->point_path, &point);
     if (status != X3PIO_OK)
@@ -49,8 +66,8 @@ x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
         return status;
     }
     size_t want = 0;
-    if (!x3pio_multiply(x3pio_document_point_count(d),
-                        x3pio_document_record_size(d), &want))
+    if (!x3pio_multiply(x3pio_info_points(&d->info),
+                        x3pio_info_record_size(&d->info), &want))
     {
         return x3pio_fail(&reader->message, X3PIO_ERR_FORMAT,
                           "The dimensions of the points are too large");
@@ -95,7 +112,8 @@ x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
         x3pio_buffer_free(&bits);
         return status;
     }
-    const size_t bytes = (x3pio_document_point_count(d) + 7) / 8;
+    const size_t points = x3pio_info_points(&d->info);
+    const size_t bytes = points / 8 + (points % 8 != 0 ? 1U : 0U);
     if (bits.size != bytes)
     {
         x3pio_buffer_free(&bits);
@@ -105,16 +123,11 @@ x3pio_status x3pio_reader_open_binary_files(x3pio_reader *reader)
     }
     reader->valid_bits = bits.data;
     reader->valid_size = bits.size;
-    if (reader->verify && d->valid_md5 != NULL && d->valid_md5[0] != '\0')
+    status = x3pio_reader_check_valid(reader);
+    if (status == X3PIO_ERR_CHECKSUM)
     {
-        char computed[X3PIO_MD5_HEX_SIZE];
-        x3pio_md5_of(reader->valid_bits, reader->valid_size, computed);
-        if (!x3pio_md5_hex_equal(d->valid_md5, computed))
-        {
-            return x3pio_fail(&reader->message, X3PIO_ERR_CHECKSUM,
-                              "The checksum of the validity file does not "
-                              "match");
-        }
+        reader->open_checksum = reader->message;
+        return X3PIO_OK;
     }
-    return X3PIO_OK;
+    return status;
 }

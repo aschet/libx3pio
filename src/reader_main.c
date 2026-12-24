@@ -6,7 +6,7 @@
 
 /**
  * @file
- * @brief Reading main.xml of a container: its document and its checksum.
+ * @brief Reading main.xml of a container: its description and its checksum.
  */
 
 #include "reader.h"
@@ -72,13 +72,11 @@ static bool digest_of_checksum_file(const unsigned char *content, size_t size,
     return true;
 }
 
-static x3pio_status verify_main(x3pio_reader *reader, const char *computed)
+x3pio_status x3pio_reader_check_main(x3pio_reader *reader, const char *computed)
 {
-    const x3pio_document *d = reader->document;
     /* A name that is not a link into the container has nothing to check. */
+    const char *name = reader->description.checksum_file;
     char *link = NULL;
-    const char *name =
-        d->checksum_file != NULL ? d->checksum_file : X3PIO_CHECKSUM_FILE;
     x3pio_status status = x3pio_member_path(name, strlen(name), &link);
     if (status == X3PIO_ERR_MEMORY)
     {
@@ -119,39 +117,35 @@ static x3pio_status verify_main(x3pio_reader *reader, const char *computed)
 
 x3pio_status x3pio_reader_load_document(x3pio_reader *reader)
 {
-    x3pio_status status = X3PIO_OK;
     main_source main_data = {0};
-    status = x3pio_zip_entry_open(&reader->source, reader->index.main_stored,
-                                  &main_data.entry, &reader->message);
+    x3pio_status status =
+        x3pio_zip_entry_open(&reader->source, reader->index.main_stored,
+                             &main_data.entry, &reader->message);
     if (status != X3PIO_OK)
     {
         return status;
     }
     x3pio_md5_init(&main_data.hash);
-    status = x3pio_xml_parse(pull_main, &main_data, &reader->document,
+    status = x3pio_xml_parse(pull_main, &main_data, &reader->description,
                              &reader->message);
-    x3pio_zip_entry_close(main_data.entry);
+    if (status != X3PIO_OK)
+    {
+        x3pio_zip_entry_close(main_data.entry);
+        return status;
+    }
+    /* The parser has read all of the member, so this checks its CRC. */
+    status = x3pio_zip_entry_finish(main_data.entry, &reader->message);
     if (status != X3PIO_OK)
     {
         return status;
     }
-    const x3pio_document *d = reader->document;
-    if (d->dims.list
-        && (d->axes[0].type != X3PIO_AXIS_ABSOLUTE
-            || d->axes[1].type != X3PIO_AXIS_ABSOLUTE))
+    char computed[X3PIO_MD5_HEX_SIZE];
+    x3pio_md5_hex(&main_data.hash, computed);
+    status = x3pio_reader_check_main(reader, computed);
+    if (status == X3PIO_ERR_CHECKSUM)
     {
-        return x3pio_fail(&reader->message, X3PIO_ERR_FORMAT,
-                          "The axes of a point list must be absolute");
+        reader->open_checksum = reader->message;
+        return X3PIO_OK;
     }
-    if (reader->verify)
-    {
-        char computed[X3PIO_MD5_HEX_SIZE];
-        x3pio_md5_hex(&main_data.hash, computed);
-        status = verify_main(reader, computed);
-        if (status != X3PIO_OK)
-        {
-            return status;
-        }
-    }
-    return X3PIO_OK;
+    return status;
 }

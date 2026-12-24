@@ -6,397 +6,199 @@
 
 /**
  * @file
- * Writer of a file or of memory.
+ * Writing of x3p files.
  *
- * @par Process
- * A writer writes one file at a time, from the start to the end:
- * -# x3pio_writer_create() creates the writer, and x3pio_writer_set_storage(),
- *    x3pio_writer_set_compression() and x3pio_writer_set_chunk() set the
- *    options.
- * -# x3pio_create_file() (in `<x3pio/file.h>`) or x3pio_create_memory() starts
- *    the file from a document, which fixes the layout of the points.
- * -# x3pio_write_z_matrix() writes the z coordinates of all points, or
- *    x3pio_write_points() or x3pio_write_data() writes 3-d points in metres or
- *    as the file stores them, in parts, in the order of the file, until all
- *    points of the document are written.
- * -# x3pio_add_vendor_file() adds files of vendors, which is optional.
- * -# x3pio_end_file() writes main.xml and the checksum, and completes the
- *    container. A file is complete only after it.
- * -# x3pio_writer_free() releases the writer.
+ * A writer is created with the description of the file, gets the points in the
+ * order in which the file stores them, in one call or in many, and finishes the
+ * file. It writes the points as they come and does not hold them.
  *
- * @par States
- * A writer is in one of four states. It is new until a file is created, then
- * created. x3pio_end_file() moves it to ended, from created if all points are
- * written. An error that loses the position in the file moves it to failed: an
- * error of the file, and a value in a call that writes that
- * cannot be written.
- * - The options can be set in the state new only. The first creation that
- * passes the checks of the document fixes them.
- * - The document is checked and copied when the file is created, so later
- *   changes of it have no effect.
- * - A call that the state does not allow returns X3PIO_ERR_STATE, and an
- * invalid argument returns X3PIO_ERR_ARGUMENT. Neither changes the state or the
- *   position in the file.
- * - A creation that fails leaves the writer new, so it can create the file
- *   again.
- * - A writer that is released before x3pio_end_file() leaves an incomplete
- * file.
- *
- * @par Missing Points
- * A point that was not measured is NaN or infinity in a buffer of metres, and
- * in a file of floats NaN in z. A file of integers cannot hold it in the
- * values, and keeps a file of validity bits: the `valid` field of
- * x3pio_write_data() with 0 for a point that was not measured. A point cloud
- * has none.
+ * A writer may be used by one thread at a time.
  */
 
 #ifndef X3PIO_WRITER_H
 #define X3PIO_WRITER_H
 
-#include <x3pio/document.h>
-#include <x3pio/layout.h>
 #include <x3pio/types.h>
 #include <x3pio/x3pio_export.h>
 
-#include <stdbool.h>
-#include <stddef.h>
+#if defined(_WIN32)
+#include <wchar.h>
+#endif
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-/** Opaque handle of a writer. */
+/** A file that is being written. */
 typedef struct x3pio_writer x3pio_writer;
 
+/** The compression_level of x3pio_write_options that stores without
+ * compression. */
+#define X3PIO_UNCOMPRESSED (-1)
+
+/** How a file is written. A zeroed structure gives the defaults. */
+typedef struct x3pio_write_options
+{
+    /** Stores the points as text in main.xml instead of binary data. */
+    bool text;
+    /**
+     * 0 for the default of the compression library, 1 (fastest) to 9
+     * (smallest), or #X3PIO_UNCOMPRESSED.
+     */
+    int compression_level;
+} x3pio_write_options;
+
 /**
- * Creates a writer. The writer writes nothing until a file is created.
+ * Creates the file at a path. An existing file is truncated, and the data is
+ * written in place: what a program has to do to keep the old file, such as
+ * writing to another name and renaming, is up to the program. A description
+ * that cannot be written creates no file.
  *
- * Only the handle is allocated here. The program may set the options of the
- * writer, and the buffers are allocated when a file is created. Release the
- * writer with x3pio_writer_free().
+ * The description is copied. Its vendors are added with x3pio_vendor_add().
  *
- * @param[out] writer Receives the writer, or null if the call fails.
- * @retval X3PIO_ERR_ARGUMENT `writer` is null.
+ * There is a writer if the call returns #X3PIO_OK, and only then; after a
+ * failure `*writer` is null and there is nothing to close.
+ *
+ * @param[in] path The path of the file, in UTF-8, also on Windows.
+ * @param[in] info The description of the file.
+ * @param[in] options The options, or null for the defaults.
+ * @param[out] writer Receives the writer.
+ * @param[out] message Receives the reason of a failure, or an empty text; may
+ * be null. The text stays valid for the life of the program.
+ * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the description or the
+ * options cannot be written.
+ * @retval X3PIO_ERR_IO The file cannot be created.
  * @retval X3PIO_ERR_MEMORY An allocation failed.
  */
-X3PIO_API x3pio_status x3pio_writer_create(x3pio_writer **writer);
+X3PIO_API x3pio_status x3pio_create_file(const char *path,
+                                         const x3pio_info *info,
+                                         const x3pio_write_options *options,
+                                         x3pio_writer **writer,
+                                         const char **message);
 
 /**
- * Sets how the points are stored: in a binary file of the container, which is
- * compact and fast and the default, or as text in main.xml, which is readable.
- * ISO 25178-72 recommends the binary format for more than 10,000 points. The
- * numbers of all points of a file in text are collected in memory until the
- * file ends.
+ * Creates a file in memory, as x3pio_create_file(); x3pio_memory() gives the
+ * bytes.
  *
- * @param[in,out] writer The writer.
- * @param storage The storage.
- * @retval X3PIO_ERR_ARGUMENT The writer is null or the value is not an
- * enumerator.
- * @retval X3PIO_ERR_STATE The writer tried to create a file earlier.
+ * @param[in] info The description of the file.
+ * @param[in] options The options, or null for the defaults.
+ * @param[out] writer Receives the writer.
+ * @param[out] message Receives the reason of a failure; may be null.
+ * @return The results of x3pio_create_file().
  */
-X3PIO_API x3pio_status x3pio_writer_set_storage(x3pio_writer *writer,
-                                                x3pio_storage storage);
+X3PIO_API x3pio_status x3pio_create_memory(const x3pio_info *info,
+                                           const x3pio_write_options *options,
+                                           x3pio_writer **writer,
+                                           const char **message);
 
+#if defined(_WIN32)
 /**
- * Sets how the members of the container are compressed: the points, main.xml
- * and the files of vendors that have no setting of their own. The default is
- * deflate at the default level. A lower level is faster and a higher level
- * gives a smaller file. The method store writes the numbers as they are, in a
- * zip file that every program reads.
+ * Variant of x3pio_create_file() with a path of wide characters, UTF-16.
  *
- * @param[in,out] writer The writer.
- * @param[in] compression The compression.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the method or the level is
- * not valid.
- * @retval X3PIO_ERR_STATE The writer tried to create a file earlier.
+ * @param[in] path The path of the file.
+ * @param[in] info The description of the file.
+ * @param[in] options The options, or null for the defaults.
+ * @param[out] writer Receives the writer.
+ * @param[out] message Receives the reason of a failure; may be null.
+ * @return The results of x3pio_create_file().
  */
-X3PIO_API x3pio_status x3pio_writer_set_compression(
-    x3pio_writer *writer, const x3pio_compression *compression);
+X3PIO_API x3pio_status x3pio_create_wfile(const wchar_t *path,
+                                          const x3pio_info *info,
+                                          const x3pio_write_options *options,
+                                          x3pio_writer **writer,
+                                          const char **message);
+#endif
 
 /**
- * Sets the number of points that the writer converts at a time. The default is
- * 8192.
+ * Writes the next points, in the order of the file: u changes fastest, then v,
+ * then w.
  *
- * @param[in,out] writer The writer.
- * @param count The number of points, not 0 and not so large that the chunk
- * cannot be counted in bytes.
- * @retval X3PIO_ERR_ARGUMENT The writer is null or the number is not valid.
- * @retval X3PIO_ERR_STATE The writer tried to create a file earlier.
- */
-X3PIO_API x3pio_status x3pio_writer_set_chunk(x3pio_writer *writer,
-                                              size_t count);
-
-/**
- * Releases a writer. A file that x3pio_create_file() created and
- * x3pio_end_file() did not end is closed in its incomplete state. A null
- * pointer is ignored.
+ * With #X3PIO_STORED and #X3PIO_VIEW every stored axis is bound; with
+ * #X3PIO_GLOBAL, every channel that the stored axes depend on: x, y and z for a
+ * rotation, z alone for a surface without one. A channel of an incremental axis
+ * may be bound with #X3PIO_VIEW and #X3PIO_GLOBAL; its numbers have to lie on
+ * the grid, to within a hundredth of the increment. A point is not measured if
+ * its validity is 0 or a bound coordinate is not finite. A point cloud has no
+ * such points.
  *
- * @param[in,out] writer The writer.
- */
-X3PIO_API void x3pio_writer_free(x3pio_writer *writer);
-
-/**
- * Starts a file in memory. The writer collects the container in memory, because
- * a zip file is not written in one go. After x3pio_end_file(),
- * x3pio_writer_memory() returns the bytes, which the program can write where it
- * wants, for example to a network connection.
- *
- * @param[in,out] writer The writer.
- * @param[in] document The document of the file.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the document cannot be
- * written. The document is checked and copied, its revision decides the form of
- * the file, and its points, links and vendor identifiers are not used.
- * @retval X3PIO_ERR_STATE The writer has created a file already.
- * @retval X3PIO_ERR_MEMORY An allocation failed.
- */
-X3PIO_API x3pio_status x3pio_create_memory(x3pio_writer *writer,
-                                           const x3pio_document *document);
-
-/**
- * Returns the bytes of a file that x3pio_create_memory() started and
- * x3pio_end_file() completed. The bytes are the writer's: they remain valid
- * until the writer is freed.
+ * Channels without a stride along v and w are lists: a call may take any number
+ * of points. With a stride along v, a call takes whole rows, and with a stride
+ * along w whole layers.
  *
  * @param[in] writer The writer.
- * @param[out] data Receives the address of the bytes.
- * @param[out] size Receives the number of bytes.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null.
- * @retval X3PIO_ERR_STATE The file is not in memory, or is not ended.
+ * @param values What the numbers mean.
+ * @param[in] from The buffers, with the first point of the call.
+ * @param count The number of points.
+ * @retval X3PIO_ERR_ARGUMENT A channel is missing or cannot be bound, a type or
+ * a stride is invalid, there are more points than the file has, a point does
+ * not lie on the grid, or an increment of #X3PIO_AUTO_INCREMENT does not get
+ * all points in this call.
+ * @retval X3PIO_ERR_RANGE A number does not fit the type of its axis.
+ * @retval X3PIO_ERR_STATE The file is finished, or an earlier failure left it
+ * incomplete.
+ * @retval X3PIO_ERR_IO The file cannot be written.
  */
-X3PIO_API x3pio_status x3pio_writer_memory(const x3pio_writer *writer,
-                                           const void **data, size_t *size);
+X3PIO_API x3pio_status x3pio_write(x3pio_writer *writer, x3pio_values values,
+                                   const x3pio_const_buffers *from,
+                                   size_t count);
 
 /**
- * Writes the next 3-d points as the file stores them.
+ * Adds the file of a vendor, or registers an identifier without a file.
  *
- * Each field that is bound holds `points` values, in the order of the file and
- * in the byte order of the machine: u is the fastest index, v the second and w,
- * the layer, the slowest. Any number of points can be written in a call. A
- * buffer with a row stride holds whole runs along u, so `points` and the number
- * of points written before are multiples of `size_x`; a buffer without one,
- * such as the member of an array of structures, holds any part of a run. The
- * buffer lies in memory as its layout specifies, and the type of the layout has
- * to be the type in which the file stores the axis, as for x3pio_read_data().
- * The numbers are written as they are.
- *
- * - Every axis that the file stores has to be bound, and an axis that it does
- * not store, an incremental one, cannot be.
- * - `valid` marks the points that were not measured by 0. It is how integers
- *   carry them; without it all points count as measured. A point of a file of
- *   floats is also not measured when a coordinate is not a number. A point
- * cloud cannot hold a point that was not measured.
- * - The z axis of the document must have its increment set, not
- *   X3PIO_AUTO_INCREMENT.
- *
- * The first points written are the first points stored in the file.
- *
- * @param[in,out] writer The writer.
- * @param[in] from The buffers to write.
- * @param points The number of 3-d points to write.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, no field is bound, `points`
- * exceeds the points remaining, a buffer with a row stride does not hold whole
- * runs along u, the type or the strides of a layout are invalid, an axis that
- * the file stores is not bound or one that it does not is, a point of a cloud
- * was not measured, or the increment is not set.
- * @retval X3PIO_ERR_STATE No file is created, or an earlier error ended the
- * writing.
- * @retval X3PIO_ERR_IO The file or the container could not be written.
- */
-X3PIO_API x3pio_status x3pio_write_data(x3pio_writer *writer,
-                                        const x3pio_const_fields *from,
-                                        size_t points);
-
-/**
- * Writes the next 3-d points from coordinates in metres in the view
- * coordinate system of the file, from buffers of floats or doubles. A stored
- * value is a coordinate divided by the increment of its axis, rounded to the
- * nearest value for an integer type, a tie to the even one. The rules of
- * x3pio_write_data() apply, except for the types and the mask: the type of a
- * layout is X3PIO_TYPE_FLOAT or X3PIO_TYPE_DOUBLE, NaN and infinity mark the
- * points that were not measured, and `valid` cannot be bound.
- *
- * A program that has points in the global coordinate system writes them with
- * x3pio_write_global_points().
- *
- * @param[in,out] writer The writer.
- * @param[in] from The buffers to write.
- * @param points The number of 3-d points to write.
- * @retval X3PIO_ERR_ARGUMENT As for x3pio_write_data(), and `valid` is bound.
- * @retval X3PIO_ERR_RANGE A coordinate does not fit the type of its axis. The
- * error ends the writing.
- * @return Otherwise the errors of x3pio_write_data().
- */
-X3PIO_API x3pio_status x3pio_write_points(x3pio_writer *writer,
-                                          const x3pio_const_fields *from,
-                                          size_t points);
-
-/**
- * Writes the next 3-d points from coordinates in metres in the global
- * coordinate system. The writer takes them to the view system with the inverse
- * of the transformation of the document, which the file states, and stores them
- * as x3pio_write_points() does. The buffers of the program are not changed. The
- * file must store x, y and z, as a point cloud does. A point with a coordinate
- * that is NaN or infinite was not measured.
- *
- * Set the transformation of the document before the file is created.
- * x3pio_transformation_center() gives it an offset that keeps the stored values
- * small.
- *
- * @param[in,out] writer The writer.
- * @param[in] from The buffers to write.
- * @param points The number of 3-d points to write.
- * @retval X3PIO_ERR_ARGUMENT As for x3pio_write_points(), or the file does not
- * store x, y and z.
- * @return Otherwise the errors of x3pio_write_points().
- */
-X3PIO_API x3pio_status x3pio_write_global_points(x3pio_writer *writer,
-                                                 const x3pio_const_fields *from,
-                                                 size_t points);
-
-/**
- * Writes the z coordinates of all points in metres from a buffer that lies in
- * memory as the layout specifies. x3pio_layout_packed() specifies a plain
- * array. The file must store z alone, that is, its x and y axes are
- * incremental.
- *
- * The layout is that of x3pio_read_z_matrix(): the point (u, v) of the first
- * layer is at `src + v * layout.row_stride + u * layout.element_stride`, and
- * the next layer follows the runs of the first one. For an integer type with
- * X3PIO_AUTO_INCREMENT the increment is selected from the z coordinates. NaN
- * and infinity label points that were not measured. Call x3pio_end_file()
- * afterwards.
- *
- * @param[in,out] writer The writer.
- * @param[in] layout The layout of the buffer, of floats or doubles.
- * @param[in] src The z coordinates.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, the layout is invalid, or the
- * file stores x and y.
- * @retval X3PIO_ERR_STATE No file is created, an earlier error ended the
- * writing, or points were written already.
- * @retval X3PIO_ERR_RANGE A z coordinate does not fit the type of the axis with
- * its increment.
- * @retval X3PIO_ERR_IO The file or the container could not be written.
- */
-X3PIO_API x3pio_status x3pio_write_z_matrix(x3pio_writer *writer,
-                                            const x3pio_layout *layout,
-                                            const void *src);
-
-/**
- * Writes the z coordinates of all points from z of the global coordinate
- * system: x3pio_write_z_matrix() with the offset of z of the transformation of
- * the document subtracted. The transformation must not have a rotation, under
- * which z of the global system is no matrix. The buffer of the program is not
- * changed, and X3PIO_AUTO_INCREMENT selects the increment from the values that
- * the file stores.
- *
- * @param[in,out] writer The writer.
- * @param[in] layout The layout of the buffer, of floats or doubles.
- * @param[in] src The z coordinates.
- * @retval X3PIO_ERR_ARGUMENT As for x3pio_write_z_matrix(), or the
- * transformation has a rotation.
- * @return Otherwise the errors of x3pio_write_z_matrix().
- */
-X3PIO_API x3pio_status x3pio_write_global_z_matrix(x3pio_writer *writer,
-                                                   const x3pio_layout *layout,
-                                                   const void *src);
-
-/**
- * Adds a file of a vendor to the container. The same call serves both
- * revisions of the standard, which register vendor files in different ways:
- * - In Amd 1 the identifier of the file, its `VendorSpecificID`, is `vendor`, a
- *   `/` and `path`, and the file lies in the container where the identifier
- *   says: the labels of the host name and the segments of the path, with
- *   slashes as separators. The vendor is a URI with a host name, such as
- *   `http://www.vendor.com`, and `path` is below it, such as `mypath/a.xml`.
- * - In ISO 25178-72:2017 the vendor is the one identifier of the extension as a
- *   whole, and `path` is the name of the file in the container. The first file
- *   fixes the vendor, and a file of another vendor is refused.
- *
- * In both the identifier that the reader reports for the file is `vendor`, a
- * `/` and `path`. The content is copied, and the file is written when the file
- * ends. A name is a file or a folder of the container, not both.
- *
- * @param[in,out] writer The writer.
- * @param[in] vendor The vendor, a domain name or a URI that the vendor owns. It
- * is written as it is given.
- * @param[in] path The path of the file below the vendor.
- * @param[in] content The bytes of the file. May be null if the size is 0.
- * @param size The size of the file in bytes.
- * @param[in] compression The compression of this file, or null for the one of
- * the writer. A file that is compressed already, such as a PNG image, is best
- * stored.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, or the vendor or the path
- * cannot be used: it is taken or reserved, leaves the container, would be a
- * file and a folder at once, in Amd 1 has a user name or a port, or in 2017 is
- * the file of another vendor.
- * @retval X3PIO_ERR_STATE No file is created, or it is ended.
- * @retval X3PIO_ERR_MEMORY An allocation failed.
- */
-X3PIO_API x3pio_status x3pio_add_vendor_file(
-    x3pio_writer *writer, const char *vendor, const char *path,
-    const void *content, size_t size, const x3pio_compression *compression);
-
-/**
- * Adds a file of a vendor by its identifier in full, as a reader reports it
- * with x3pio_reader_vendor_file_id(). A program that copies the files of one
- * file into another uses it, whatever the revisions of the two.
- * - In Amd 1 the identifier is a URI with a host name and a path to a file, and
- *   the file lies where it says.
- * - In ISO 25178-72:2017 the identifier lies below the vendor that an earlier
- *   file fixed, and the rest of it is the name in the container.
- *
- * @param[in,out] writer The writer.
- * @param[in] id The identifier.
- * @param[in] content The bytes of the file. May be null if the size is 0.
- * @param size The size of the file in bytes.
- * @param[in] compression The compression of this file, or null for the one of
- * the writer.
- * @retval X3PIO_ERR_ARGUMENT As for x3pio_add_vendor_file(), or in 2017 no
- * vendor is fixed yet or the identifier does not lie below it.
- * @retval X3PIO_ERR_STATE No file is created, or it is ended.
- * @retval X3PIO_ERR_MEMORY An allocation failed.
- */
-X3PIO_API x3pio_status x3pio_add_vendor_file_by_id(
-    x3pio_writer *writer, const char *id, const void *content, size_t size,
-    const x3pio_compression *compression);
-
-/**
- * Registers an identifier without a file, as a reader reports one that names
- * none, such as a bare domain name. In Amd 1 it is one more identifier. In
- * ISO 25178-72:2017 it fixes the vendor, or must be the vendor that is fixed.
- *
- * @param[in,out] writer The writer.
- * @param[in] id The identifier.
- * @retval X3PIO_ERR_ARGUMENT A pointer is null, the identifier is empty or
- * registered already, or in 2017 another vendor is fixed.
- * @retval X3PIO_ERR_STATE No file is created, or it is ended.
- * @retval X3PIO_ERR_MEMORY An allocation failed.
- */
-X3PIO_API x3pio_status x3pio_add_vendor_id(x3pio_writer *writer,
-                                           const char *id);
-
-/**
- * Ends the file: writes main.xml and the checksum, completes the container, and
- * for a file that x3pio_create_file() created closes the file. All points of
- * the document must be written. Nothing can be written afterwards.
- *
- * @param[in,out] writer The writer.
- * @retval X3PIO_ERR_ARGUMENT The writer is null.
- * @retval X3PIO_ERR_STATE No file is created, points are missing, the file is
- * ended already, or an earlier error ended the writing.
- * @retval X3PIO_ERR_IO The file could not be written.
- */
-X3PIO_API x3pio_status x3pio_end_file(x3pio_writer *writer);
-
-/**
- * Returns the text of the most recent failure of the writer, or an empty
- * string if none occurred. The result is never null, and a string of the
- * library, valid for the life of the program.
+ * The identifier is a URI such as `http://www.vendor.com/settings/a.xml`. In
+ * the revision of Amd 1 it is the VendorSpecificID, and the name in the zip
+ * file follows from it. The revision of 2017 has one VendorSpecificID in a
+ * file. It is the identifier that is added first without a file, and otherwise
+ * the URI up to the host name; the rest of the identifier of a file names the
+ * file.
  *
  * @param[in] writer The writer.
+ * @param[in] id The identifier.
+ * @param[in] data The content; null with a size of 0 registers the identifier
+ * without a file.
+ * @param size The number of bytes.
+ * @retval X3PIO_ERR_ARGUMENT The identifier is unusable or registered already,
+ * or the revision of 2017 gets a second vendor.
+ * @retval X3PIO_ERR_STATE The file is finished, or an earlier failure left it
+ * incomplete.
  */
-X3PIO_API const char *x3pio_writer_error_message(const x3pio_writer *writer);
+X3PIO_API x3pio_status x3pio_vendor_add(x3pio_writer *writer, const char *id,
+                                        const void *data, size_t size);
+
+/**
+ * Finishes the file: writes what remains and closes it.
+ *
+ * @param[in] writer The writer.
+ * @retval X3PIO_ERR_STATE Points are missing, the file is finished already, or
+ * an earlier failure left it incomplete.
+ * @retval X3PIO_ERR_IO The file cannot be written.
+ */
+X3PIO_API x3pio_status x3pio_finish(x3pio_writer *writer);
+
+/**
+ * The bytes of a finished file that was created in memory.
+ *
+ * @param[in] writer The writer.
+ * @param[out] data Receives the bytes, valid until the writer is closed.
+ * @param[out] size Receives their number.
+ * @retval X3PIO_ERR_STATE The file is not in memory or not finished.
+ */
+X3PIO_API x3pio_status x3pio_memory(const x3pio_writer *writer,
+                                    const void **data, size_t *size);
+
+/**
+ * @param[in] writer The writer.
+ * @return The reason of the last failure, or an empty text.
+ */
+X3PIO_API const char *x3pio_writer_message(const x3pio_writer *writer);
+
+/**
+ * Closes a writer. A file that was not finished is left as it is, incomplete.
+ *
+ * @param writer The writer; may be null.
+ */
+X3PIO_API void x3pio_writer_close(x3pio_writer *writer);
 
 #ifdef __cplusplus
 }

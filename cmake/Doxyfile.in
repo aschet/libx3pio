@@ -10,12 +10,10 @@ PROJECT_BRIEF          = "@PROJECT_DESCRIPTION@"
 OUTPUT_DIRECTORY       = @PROJECT_BINARY_DIR@/docs
 INPUT                  = @PROJECT_SOURCE_DIR@/include/x3pio/x3pio.h \
                          @PROJECT_SOURCE_DIR@/include/x3pio/types.h \
-                         @PROJECT_SOURCE_DIR@/include/x3pio/layout.h \
                          @PROJECT_SOURCE_DIR@/include/x3pio/convert.h \
-                         @PROJECT_SOURCE_DIR@/include/x3pio/document.h \
                          @PROJECT_SOURCE_DIR@/include/x3pio/reader.h \
+                         @PROJECT_SOURCE_DIR@/include/x3pio/transform.h \
                          @PROJECT_SOURCE_DIR@/include/x3pio/writer.h \
-                         @PROJECT_SOURCE_DIR@/include/x3pio/file.h \
                          @PROJECT_BINARY_DIR@/generated/include/x3pio/version.h \
                          @PROJECT_SOURCE_DIR@/docs/main.dox \
                          @PROJECT_SOURCE_DIR@/examples/examples.dox

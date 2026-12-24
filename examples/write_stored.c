@@ -1,4 +1,3 @@
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <stdint.h>
@@ -30,37 +29,31 @@ int main(int argc, char **argv)
         }
     }
 
-    x3pio_document *document = NULL;
-    x3pio_document_create(&document);
+    x3pio_info info = x3pio_surface(COLUMNS, ROWS, 1e-6, 1e-6, X3PIO_INT16);
     /* One count is 2.5 nanometres. */
-    x3pio_document_set_feature_surface(document, COLUMNS, ROWS, 1e-6, 1e-6,
-                                       X3PIO_TYPE_INT16, 2.5e-9, 1);
-    x3pio_document_set_software_metadata(document, "write_data", "1.0");
+    info.axes[2].increment = 2.5e-9;
 
     x3pio_writer *writer = NULL;
-    x3pio_writer_create(&writer);
-    x3pio_status status = x3pio_create_file(writer, path, document);
-    if (status == X3PIO_OK)
+    const char *message = NULL;
+    x3pio_status status =
+        x3pio_create_file(path, &info, NULL, &writer, &message);
+    if (status != X3PIO_OK)
     {
-        /* The type of a layout is the type in which the file stores the axis.
-         */
-        x3pio_const_fields from;
-        x3pio_const_fields_init(&from);
-        from.z =
-            (x3pio_const_field){counts, *x3pio_layout_packed(X3PIO_TYPE_INT16)};
-        from.valid =
-            (x3pio_const_field){mask, *x3pio_layout_packed(X3PIO_TYPE_UINT8)};
-        status = x3pio_write_data(writer, &from, (size_t)ROWS * COLUMNS);
+        fprintf(stderr, "%s\n", message);
+        return EXIT_FAILURE;
     }
+    /* Stored numbers have the type in which the file stores the axis. */
+    const x3pio_const_buffers from = {.z = {counts, X3PIO_INT16, {0}},
+                                      .valid = {mask, X3PIO_UINT8, {0}}};
+    status = x3pio_write(writer, X3PIO_STORED, &from, (size_t)ROWS * COLUMNS);
     if (status == X3PIO_OK)
     {
-        status = x3pio_end_file(writer);
+        status = x3pio_finish(writer);
     }
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s\n", x3pio_writer_error_message(writer));
+        fprintf(stderr, "%s\n", x3pio_writer_message(writer));
     }
-    x3pio_writer_free(writer);
-    x3pio_document_free(document);
+    x3pio_writer_close(writer);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

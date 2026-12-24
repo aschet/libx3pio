@@ -6,134 +6,42 @@
 
 /**
  * @file
- * @brief Life of a writer: creation, options, the files of vendors, the end.
+ * @brief Life of a writer: creation and release.
  */
 
-#include <x3pio/file.h>
-
-#include "allocate.h"
-#include "text.h"
-#include "vendor.h"
 #include "writer.h"
-#include "xml.h"
+#include "allocate.h"
 
-x3pio_status x3pio_writer_create(x3pio_writer **writer)
+/* A writer that has no file. Null if there is no memory. */
+static x3pio_writer *writer_new(void)
 {
-    if (writer == NULL)
+    x3pio_writer *writer = x3pio_allocate(sizeof *writer);
+    if (writer != NULL)
     {
-        return X3PIO_ERR_ARGUMENT;
+        *writer = (x3pio_writer){.message = "", .chunk = X3PIO_BLOCK};
+        x3pio_description_init(&writer->description);
+        x3pio_buffer_init(&writer->memory);
+        writer->sink = &writer->memory;
     }
-    *writer = NULL;
-    x3pio_writer *handle = x3pio_allocate(sizeof *handle);
-    if (handle == NULL)
-    {
-        return X3PIO_ERR_MEMORY;
-    }
-    *handle = (x3pio_writer){.message = "",
-                             .storage = X3PIO_STORAGE_BINARY,
-                             .compression = x3pio_compression_default(),
-                             .chunk = X3PIO_DEFAULT_CHUNK};
-    x3pio_buffer_init(&handle->memory);
-    handle->sink = &handle->memory;
-    *writer = handle;
-    return X3PIO_OK;
+    return writer;
 }
 
-static x3pio_status require_new(x3pio_writer *writer)
-{
-    if (writer == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (writer->created)
-    {
-        return x3pio_fail(&writer->message, X3PIO_ERR_STATE,
-                          "Options can be set only before a file is created");
-    }
-    return X3PIO_OK;
-}
-
-x3pio_status x3pio_writer_set_storage(x3pio_writer *writer,
-                                      x3pio_storage storage)
-{
-    x3pio_status status = require_new(writer);
-    if (status == X3PIO_OK && storage != X3PIO_STORAGE_BINARY
-        && storage != X3PIO_STORAGE_TEXT)
-    {
-        status = x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
-                            "The storage is not one of the enumerators");
-    }
-    if (status == X3PIO_OK)
-    {
-        writer->storage = storage;
-    }
-    return status;
-}
-
-bool x3pio_compression_valid(const x3pio_compression *compression)
-{
-    return (compression->method == X3PIO_COMPRESS_STORE
-            || (compression->method == X3PIO_COMPRESS_DEFLATE
-                && compression->level >= -1 && compression->level <= 9));
-}
-
-x3pio_status x3pio_writer_set_compression(x3pio_writer *writer,
-                                          const x3pio_compression *compression)
-{
-    if (writer == NULL || compression == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    x3pio_status status = require_new(writer);
-    if (status == X3PIO_OK && !x3pio_compression_valid(compression))
-    {
-        status = x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
-                            "The compression level is not one of -1 (the "
-                            "default) and 0 to 9, or the method is unknown");
-    }
-    if (status == X3PIO_OK)
-    {
-        writer->compression = *compression;
-    }
-    return status;
-}
-
-x3pio_status x3pio_writer_set_chunk(x3pio_writer *writer, size_t count)
-{
-    x3pio_status status = require_new(writer);
-    if (status == X3PIO_OK && !x3pio_chunk_valid(count))
-    {
-        status = x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
-                            "The number of points of a chunk is 0 or too "
-                            "large");
-    }
-    if (status == X3PIO_OK)
-    {
-        writer->chunk = count;
-    }
-    return status;
-}
-
-const char *x3pio_writer_error_message(const x3pio_writer *writer)
+const char *x3pio_writer_message(const x3pio_writer *writer)
 {
     return writer != NULL ? writer->message : "";
 }
 
-static void release_all(x3pio_writer *writer)
+void x3pio_writer_close(x3pio_writer *writer)
 {
+    if (writer == NULL)
+    {
+        return;
+    }
+    x3pio_xml_free(writer->xml);
     x3pio_zip_writer_free(writer->zip);
-    writer->zip = NULL;
-    x3pio_document_free(writer->document);
-    writer->document = NULL;
+    x3pio_description_free(&writer->description);
     x3pio_buffer_free(&writer->memory);
     free(writer->bits);
-    free(writer->text_values);
-    free(writer->text_valid);
-    for (size_t i = 0; i < writer->vendor_id_count; ++i)
-    {
-        free(writer->vendor_ids[i]);
-    }
-    x3pio_release_strings(writer->vendor_ids);
     for (size_t i = 0; i < writer->vendor_file_count; ++i)
     {
         free(writer->vendor_files[i].name);
@@ -141,175 +49,197 @@ static void release_all(x3pio_writer *writer)
     }
     free(writer->vendor_files);
     free(writer->bytes);
-    free(writer->flag_values);
+    free(writer->mask);
     free(writer->flags);
     for (size_t k = 0; k < 3; ++k)
     {
         free(writer->values[k]);
     }
-    writer->bits = NULL;
-    writer->text_values = NULL;
-    writer->text_valid = NULL;
-    writer->vendor_ids = NULL;
-    writer->vendor_id_count = 0;
-    writer->vendor_files = NULL;
-    writer->vendor_file_count = 0;
-    writer->bytes = NULL;
-    writer->flag_values = NULL;
-    writer->flags = NULL;
-    for (size_t k = 0; k < 3; ++k)
-    {
-        writer->values[k] = NULL;
-    }
-}
-
-void x3pio_writer_free(x3pio_writer *writer)
-{
-    if (writer == NULL)
-    {
-        return;
-    }
-    release_all(writer);
     free(writer);
 }
 
-/* ---- creation --------------------------------------------------------------
- */
-
-/* Checks and copies the document. */
-static x3pio_status prepare(x3pio_writer *writer,
-                            const x3pio_document *document)
+/* Checks what a writer is created with, before anything is touched. */
+static x3pio_status check(x3pio_writer *writer, const x3pio_info *info,
+                          const x3pio_write_options *options)
 {
     const char *reason = "";
-    if (x3pio_document_validate(document, &reason) != X3PIO_OK)
+    if (info == NULL)
+    {
+        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
+                          "No description of the file");
+    }
+    if (!x3pio_info_check(info, true, &reason)
+        || !x3pio_metadata_check(info, &reason))
     {
         return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT, reason);
     }
-    writer->document = x3pio_document_allocate();
-    if (writer->document == NULL)
+    if (options != NULL
+        && (options->compression_level < X3PIO_UNCOMPRESSED
+            || options->compression_level > 9))
     {
-        return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
+        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
+                          "The compression level is not one of "
+                          "X3PIO_UNCOMPRESSED and 0 to 9");
     }
-    if (x3pio_document_copy(writer->document, document) != X3PIO_OK)
+    /* The bytes of the points are counted in 64 bits in a zip file. */
+    size_t bytes = 0;
+    if (!x3pio_multiply(x3pio_info_points(info), sizeof(double) * 3, &bytes))
     {
-        return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
+        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT,
+                          "The size of the matrix is too large");
     }
-    /* The points, the links and the vendors of the document are not used. */
-    x3pio_document_clear_data(writer->document);
-    writer->count = x3pio_document_point_count(writer->document);
-    x3pio_md5_init(&writer->hash);
-    return x3pio_writer_prepare(writer);
-}
-
-static x3pio_status begin(x3pio_writer *writer, const x3pio_document *document,
-                          x3pio_target target)
-{
-    if (writer == NULL || document == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (writer->created)
-    {
-        return x3pio_fail(&writer->message, X3PIO_ERR_STATE,
-                          "The writer has created a file already");
-    }
-    writer->message = "";
-    x3pio_status status = prepare(writer, document);
-    if (status == X3PIO_OK && target != X3PIO_TARGET_FILE)
-    {
-        status = x3pio_zip_writer_open_memory(writer->sink, &writer->zip,
-                                              &writer->message);
-    }
-    if (status != X3PIO_OK)
-    {
-        const char *message = writer->message;
-        release_all(writer);
-        writer->message = message;
-        return status;
-    }
-    writer->target = target;
-    writer->created = true;
     return X3PIO_OK;
 }
 
-x3pio_status x3pio_create_memory_into(x3pio_writer *writer,
-                                      const x3pio_document *document,
-                                      x3pio_buffer *sink)
+/* Takes the description over and allocates the room for the points. */
+static x3pio_status prepare(x3pio_writer *writer, const x3pio_info *info,
+                            const x3pio_write_options *options)
 {
-    if (writer == NULL || sink == NULL)
+    const int level = options != NULL ? options->compression_level : 0;
+    writer->text = options != NULL && options->text;
+    writer->compression = (x3pio_compression){level == X3PIO_UNCOMPRESSED,
+                                              level > 0 ? level : -1};
+    if (!x3pio_description_copy(&writer->description, info))
     {
-        return X3PIO_ERR_ARGUMENT;
+        return x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
     }
-    if (writer->created)
+    writer->description.binary = !writer->text;
+    const x3pio_info *copy = &writer->description.info;
+    writer->count = x3pio_info_points(copy);
+    x3pio_md5_init(&writer->hash);
+    x3pio_md5_init(&writer->main_hash);
+
+    const size_t n = writer->chunk;
+    writer->bytes = x3pio_allocate_array(n, x3pio_info_record_size(copy));
+    writer->mask = x3pio_allocate_array(n, sizeof(double));
+    writer->flags = x3pio_allocate(n);
+    bool ok =
+        writer->bytes != NULL && writer->mask != NULL && writer->flags != NULL;
+    for (size_t k = 0; k < 3; ++k)
     {
-        return x3pio_fail(&writer->message, X3PIO_ERR_STATE,
-                          "The writer has created a file already");
+        writer->values[k] = x3pio_allocate_array(n, sizeof(double));
+        ok = ok && writer->values[k] != NULL;
     }
-    sink->size = 0;
-    writer->sink = sink;
-    const x3pio_status status = begin(writer, document, X3PIO_TARGET_MEMORY);
+    /* Integers have no NaN: they mark the points that were not measured in a
+     * file of bits, one bit for each point. */
+    if (ok && !writer->text && x3pio_info_has_integers(copy))
+    {
+        const size_t bytes = writer->count / 8 + (writer->count % 8 != 0);
+        writer->bits = x3pio_allocate(bytes);
+        ok = writer->bits != NULL;
+        if (ok)
+        {
+            memset(writer->bits, 0xFF, bytes);
+        }
+    }
+    return ok ? X3PIO_OK
+              : x3pio_fail(&writer->message, X3PIO_ERR_MEMORY, "Out of memory");
+}
+
+/* Creates a writer for a path, or for memory if the path is null. */
+/* Creates a writer, which is given out if the file can be written. */
+static x3pio_status create(const char *path, const x3pio_info *info,
+                           const x3pio_write_options *options,
+                           x3pio_buffer *sink, x3pio_writer **writer,
+                           const char **message)
+{
+    x3pio_writer *w = writer_new();
+    if (w == NULL)
+    {
+        return x3pio_fail(message, X3PIO_ERR_MEMORY, "Out of memory");
+    }
+    x3pio_status status = check(w, info, options);
+    if (status == X3PIO_OK)
+    {
+        status = prepare(w, info, options);
+    }
+    if (status == X3PIO_OK && path != NULL)
+    {
+        status = x3pio_zip_writer_open_file(path, &w->zip, &w->message);
+    }
+    else if (status == X3PIO_OK)
+    {
+        if (sink != NULL)
+        {
+            sink->size = 0;
+            w->sink = sink;
+        }
+        w->in_memory = true;
+        status = x3pio_zip_writer_open_memory(w->sink, &w->zip, &w->message);
+    }
     if (status != X3PIO_OK)
     {
-        writer->sink = &writer->memory;
+        (void)x3pio_fail(message, status, w->message);
+        x3pio_writer_close(w);
+        return status;
     }
-    return status;
+    w->message = "";
+    *writer = w;
+    return X3PIO_OK;
 }
 
-x3pio_status x3pio_create_memory(x3pio_writer *writer,
-                                 const x3pio_document *document)
+/* Starts a call that gives out a writer: no writer and no text yet. */
+static x3pio_status begin(x3pio_writer **writer, const char **message)
 {
-    return writer != NULL
-               ? x3pio_create_memory_into(writer, document, &writer->memory)
-               : X3PIO_ERR_ARGUMENT;
+    if (message != NULL)
+    {
+        *message = "";
+    }
+    if (writer == NULL)
+    {
+        return x3pio_fail(message, X3PIO_ERR_ARGUMENT, "A pointer is null");
+    }
+    *writer = NULL;
+    return X3PIO_OK;
 }
 
-x3pio_status x3pio_writer_memory(const x3pio_writer *writer, const void **data,
-                                 size_t *size)
+x3pio_status x3pio_create_file(const char *path, const x3pio_info *info,
+                               const x3pio_write_options *options,
+                               x3pio_writer **writer, const char **message)
+{
+    const x3pio_status status = begin(writer, message);
+    if (status != X3PIO_OK)
+    {
+        return status;
+    }
+    if (path == NULL)
+    {
+        return x3pio_fail(message, X3PIO_ERR_ARGUMENT, "A pointer is null");
+    }
+    return create(path, info, options, NULL, writer, message);
+}
+
+x3pio_status x3pio_create_memory_into(const x3pio_info *info,
+                                      const x3pio_write_options *options,
+                                      x3pio_buffer *sink, x3pio_writer **writer)
+{
+    const x3pio_status status = begin(writer, NULL);
+    return status != X3PIO_OK ? status
+                              : create(NULL, info, options, sink, writer, NULL);
+}
+
+x3pio_status x3pio_create_memory(const x3pio_info *info,
+                                 const x3pio_write_options *options,
+                                 x3pio_writer **writer, const char **message)
+{
+    const x3pio_status status = begin(writer, message);
+    return status != X3PIO_OK
+               ? status
+               : create(NULL, info, options, NULL, writer, message);
+}
+
+x3pio_status x3pio_memory(const x3pio_writer *writer, const void **data,
+                          size_t *size)
 {
     if (writer == NULL || data == NULL || size == NULL)
     {
         return X3PIO_ERR_ARGUMENT;
     }
-    if (writer->target != X3PIO_TARGET_MEMORY || !writer->ended)
+    if (!writer->in_memory || !writer->finished)
     {
         return X3PIO_ERR_STATE;
     }
     *data = writer->sink->data;
     *size = writer->sink->size;
     return X3PIO_OK;
-}
-
-x3pio_status x3pio_create_file(x3pio_writer *writer, const char *path,
-                               const x3pio_document *document)
-{
-    if (writer == NULL || path == NULL || document == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (writer->created)
-    {
-        return x3pio_fail(&writer->message, X3PIO_ERR_STATE,
-                          "The writer has created a file already");
-    }
-    /* A document that cannot be written creates no file: check it first. */
-    const char *reason = "";
-    if (x3pio_document_validate(document, &reason) != X3PIO_OK)
-    {
-        return x3pio_fail(&writer->message, X3PIO_ERR_ARGUMENT, reason);
-    }
-    x3pio_status status = begin(writer, document, X3PIO_TARGET_FILE);
-    if (status != X3PIO_OK)
-    {
-        return status;
-    }
-    status = x3pio_zip_writer_open_file(path, &writer->zip, &writer->message);
-    if (status != X3PIO_OK)
-    {
-        const char *message = writer->message;
-        release_all(writer);
-        writer->created = false;
-        writer->target = X3PIO_TARGET_NONE;
-        writer->message = message;
-    }
-    return status;
 }

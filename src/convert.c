@@ -6,280 +6,98 @@
 
 /**
  * @file
- * @brief Conversion between stored values and metres.
+ * @brief Conversion of points that are in memory.
  */
 
-#include "document.h"
-#include "matrix.h"
-#include "points_convert.h"
+#include "channel.h"
+#include "info.h"
+#include "points.h"
+#include "transform.h"
 #include <math.h>
 
-/* The values that are converted at a time. */
+/* The points that are converted at a time. */
 #define BLOCK 256
+
+/* The channels of a call, in the order x, y, z, valid. */
+typedef struct call
+{
+    x3pio_span src[4];
+    x3pio_span dst[4];
+    bool from_bound[4];
+    bool to_bound[4];
+    /* Which view coordinates follow from the source. */
+    bool derived[3];
+} call;
 
 static bool metres_type(x3pio_type type)
 {
-    return type == X3PIO_TYPE_FLOAT || type == X3PIO_TYPE_DOUBLE;
+    return type == X3PIO_FLOAT || type == X3PIO_DOUBLE;
 }
 
-/* The checks of both directions: an absolute axis that has an increment, and
- * a buffer of metres. */
-static bool conversion_valid(const x3pio_axis *axis, const x3pio_layout *layout)
+static bool type_fits(const x3pio_info *info, x3pio_values values, size_t axis,
+                      x3pio_type type)
 {
-    return axis != NULL && layout != NULL && axis->type == X3PIO_AXIS_ABSOLUTE
-           && x3pio_axis_valid(axis, false) && metres_type(layout->type);
+    if (axis == 3)
+    {
+        return type == X3PIO_UINT8;
+    }
+    if (values != X3PIO_STORED)
+    {
+        return metres_type(type);
+    }
+    return !info->axes[axis].incremental && type == info->axes[axis].type
+           && info->axes[axis].increment > 0.0;
 }
 
-x3pio_status x3pio_decode_values(const x3pio_axis *axis, const void *stored,
-                                 const unsigned char *valid, size_t count,
-                                 const x3pio_layout *layout, void *metres)
+static bool bind(const x3pio_info *info, x3pio_values from,
+                 const x3pio_const_buffers *src, x3pio_values to,
+                 const x3pio_buffers *dst, const size_t shape[3], call *c)
 {
-    if (stored == NULL || metres == NULL || !conversion_valid(axis, layout))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (count == 0)
-    {
-        return X3PIO_OK;
-    }
-    x3pio_matrix out;
-    if (!x3pio_matrix_init(&out, metres, layout, count, 1, true))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    /* The stored values are those of a buffer of the program, in the byte
-     * order of the machine. */
-    x3pio_matrix in;
-    if (!x3pio_matrix_init(&in, stored, x3pio_layout_packed(axis->data_type),
-                           count, 1, false))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    double block[BLOCK];
-    for (size_t at = 0; at < count; at += BLOCK)
-    {
-        const size_t n = count - at < BLOCK ? count - at : BLOCK;
-        x3pio_matrix_load(&in, at, block, n);
-        for (size_t i = 0; i < n; ++i)
-        {
-            block[i] = valid != NULL && valid[at + i] == 0
-                           ? (double)NAN
-                           : block[i] * axis->increment;
-        }
-        const x3pio_status status = x3pio_matrix_store(&out, at, block, n);
-        if (status != X3PIO_OK)
-        {
-            return status;
-        }
-    }
-    return X3PIO_OK;
-}
-
-x3pio_status x3pio_encode_values(const x3pio_axis *axis, const void *metres,
-                                 size_t count, const x3pio_layout *layout,
-                                 void *stored, unsigned char *valid)
-{
-    if (metres == NULL || stored == NULL || !conversion_valid(axis, layout))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (count == 0)
-    {
-        return X3PIO_OK;
-    }
-    x3pio_matrix in;
-    if (!x3pio_matrix_init(&in, metres, layout, count, 1, false))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    x3pio_matrix out;
-    if (!x3pio_matrix_init(&out, stored, x3pio_layout_packed(axis->data_type),
-                           count, 1, true))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    double block[BLOCK];
-    for (size_t at = 0; at < count; at += BLOCK)
-    {
-        const size_t n = count - at < BLOCK ? count - at : BLOCK;
-        x3pio_matrix_load(&in, at, block, n);
-        for (size_t i = 0; i < n; ++i)
-        {
-            if (valid != NULL)
-            {
-                valid[at + i] = (unsigned char)(isnan(block[i]) ? 0 : 1);
-            }
-            block[i] /= axis->increment;
-        }
-        const x3pio_status status = x3pio_matrix_store(&out, at, block, n);
-        if (status != X3PIO_OK)
-        {
-            return status;
-        }
-    }
-    return X3PIO_OK;
-}
-
-/* The fields of a decoding of points, checked against the document. */
-typedef struct decoding
-{
-    x3pio_matrix raw[3];
-    x3pio_matrix valid;
-    x3pio_matrix out[3];
-    bool has_raw[3];
-    bool has_valid;
-    bool is_bound[3];
-} decoding;
-
-static bool decoding_valid(const x3pio_document *d,
-                           const x3pio_const_fields *raw, size_t first,
-                           size_t points, const x3pio_fields *out, decoding *c)
-{
-    const x3pio_const_field *raws[3] = {&raw->x, &raw->y, &raw->z};
-    const x3pio_field *outs[3] = {&out->x, &out->y, &out->z};
-    size_t total = x3pio_document_point_count(d);
-    if (first > total || points > total - first || out->valid.data != NULL
-        || points == 0)
-    {
-        return false;
-    }
+    const x3pio_const_channel *const in[4] = {&src->x, &src->y, &src->z,
+                                              &src->valid};
+    const x3pio_channel *const out[4] = {&dst->x, &dst->y, &dst->z,
+                                         &dst->valid};
     bool any = false;
+    for (size_t k = 0; k < 4; ++k)
+    {
+        c->from_bound[k] = in[k]->data != NULL;
+        c->to_bound[k] = out[k]->data != NULL;
+        any = any || c->to_bound[k];
+        if (c->from_bound[k]
+            && (!type_fits(info, from, k, in[k]->type)
+                || !x3pio_span_init(&c->src[k], in[k]->data, in[k]->type,
+                                    in[k]->stride, shape, false)))
+        {
+            return false;
+        }
+        if (c->to_bound[k]
+            && (!type_fits(info, to, k, out[k]->type)
+                || !x3pio_span_init(&c->dst[k], out[k]->data, out[k]->type,
+                                    out[k]->stride, shape, true)))
+        {
+            return false;
+        }
+    }
+    return any;
+}
+
+/* Whether every coordinate of the target can be had. */
+static bool sources_complete(const x3pio_info *info,
+                             const x3pio_transformation *t, x3pio_values from,
+                             x3pio_values to, call *c)
+{
+    bool needed[3] = {false, false, false};
     for (size_t k = 0; k < 3; ++k)
     {
-        const x3pio_axis *axis = &d->axes[k];
-        const bool stored = axis->type == X3PIO_AXIS_ABSOLUTE;
-        c->is_bound[k] = outs[k]->data != NULL;
-        c->has_raw[k] = raws[k]->data != NULL;
-        any = any || c->is_bound[k];
-        /* The numbers of a stored axis are needed for its coordinates, and an
-         * axis that the file does not store has none. */
-        if ((c->is_bound[k] && stored && !c->has_raw[k])
-            || (c->has_raw[k]
-                && (!stored || raws[k]->layout.type != axis->data_type)))
+        if (c->to_bound[k])
         {
-            return false;
-        }
-        if (c->is_bound[k]
-            && (!metres_type(outs[k]->layout.type)
-                || !x3pio_matrix_init(&c->out[k], outs[k]->data,
-                                      &outs[k]->layout, points, 1, true)))
-        {
-            return false;
-        }
-        if (c->has_raw[k]
-            && !x3pio_matrix_init(&c->raw[k], raws[k]->data, &raws[k]->layout,
-                                  points, 1, false))
-        {
-            return false;
+            x3pio_points_need(t, to, k, needed);
         }
     }
-    c->has_valid = raw->valid.data != NULL;
-    return any
-           && (!c->has_valid
-               || (raw->valid.layout.type == X3PIO_TYPE_UINT8
-                   && x3pio_matrix_init(&c->valid, raw->valid.data,
-                                        &raw->valid.layout, points, 1, false)));
-}
-
-x3pio_status x3pio_decode_points(const x3pio_document *document,
-                                 const x3pio_const_fields *raw, size_t first,
-                                 size_t points, const x3pio_fields *out)
-{
-    decoding c;
-    if (document == NULL || raw == NULL || out == NULL
-        || !decoding_valid(document, raw, first, points, out, &c))
+    x3pio_points_derived(info, t, from, c->from_bound, c->derived);
+    for (size_t j = 0; j < 3; ++j)
     {
-        return points == 0 && document != NULL && raw != NULL && out != NULL
-                   ? X3PIO_OK
-                   : X3PIO_ERR_ARGUMENT;
-    }
-    double stored[3][BLOCK];
-    double metres[3][BLOCK];
-    double mask[BLOCK];
-    double *stored_in[3] = {stored[0], stored[1], stored[2]};
-    double *metres_out[3] = {metres[0], metres[1], metres[2]};
-    unsigned char flags[BLOCK];
-    for (size_t at = 0; at < points; at += BLOCK)
-    {
-        const size_t n = points - at < BLOCK ? points - at : BLOCK;
-        memset(flags, 1, n);
-        if (c.has_valid)
-        {
-            x3pio_matrix_load(&c.valid, at, mask, n);
-            for (size_t i = 0; i < n; ++i)
-            {
-                flags[i] = (unsigned char)(mask[i] != 0.0 ? 1 : 0);
-            }
-        }
-        for (size_t k = 0; k < 3; ++k)
-        {
-            if (!c.has_raw[k])
-            {
-                continue;
-            }
-            x3pio_matrix_load(&c.raw[k], at, stored[k], n);
-            /* A point with a coordinate that is not a number is missing. */
-            for (size_t i = 0; i < n; ++i)
-            {
-                if (!isfinite(stored[k][i]))
-                {
-                    flags[i] = 0;
-                }
-            }
-        }
-        x3pio_points_convert(document, X3PIO_MODE_POINTS, c.is_bound, stored_in,
-                             flags, metres_out, first + at, n);
-        for (size_t k = 0; k < 3; ++k)
-        {
-            if (!c.is_bound[k])
-            {
-                continue;
-            }
-            if (x3pio_matrix_store(&c.out[k], at, metres[k], n) != X3PIO_OK)
-            {
-                return X3PIO_ERR_RANGE;
-            }
-        }
-    }
-    return X3PIO_OK;
-}
-
-double x3pio_suggest_increment_for_range(x3pio_type type, double lowest,
-                                         double highest)
-{
-    double range = 0.0;
-    if (type == X3PIO_TYPE_INT16)
-    {
-        range = 32767.0;
-    }
-    else if (type == X3PIO_TYPE_INT32)
-    {
-        range = 2147483647.0;
-    }
-    else
-    {
-        return 1.0;
-    }
-    double largest =
-        fabs(lowest) > fabs(highest) ? fabs(lowest) : fabs(highest);
-    if (!isfinite(largest))
-    {
-        return 1.0;
-    }
-    const double step = largest / range;
-    return (step > 0.0 && isfinite(step)) ? step : 1.0;
-}
-
-/* The three coordinates of a list of points, in the buffers of a call. */
-static bool points_bound(x3pio_matrix matrix[3], const void *const data[3],
-                         const x3pio_layout *const layout[3], size_t points,
-                         bool writable)
-{
-    for (size_t k = 0; k < 3; ++k)
-    {
-        if (data[k] == NULL || !metres_type(layout[k]->type)
-            || !x3pio_matrix_init(&matrix[k], data[k], layout[k], points, 1,
-                                  writable))
+        if (needed[j] && !info->axes[j].incremental && !c->derived[j])
         {
             return false;
         }
@@ -287,216 +105,161 @@ static bool points_bound(x3pio_matrix matrix[3], const void *const data[3],
     return true;
 }
 
-x3pio_status
-x3pio_transformation_apply(const x3pio_transformation *transformation,
-                           const x3pio_const_fields *from,
-                           const x3pio_fields *to, size_t points)
+/* Converts a run of points along u. */
+static x3pio_status convert_run(const x3pio_info *info,
+                                const x3pio_transformation *t,
+                                x3pio_values from, x3pio_values to,
+                                const call *c, const size_t at[3], size_t first,
+                                size_t n)
 {
-    if (transformation == NULL || from == NULL || to == NULL
-        || to->valid.data != NULL
-        || !x3pio_transformation_is_valid(transformation, NULL))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    if (points == 0)
-    {
-        return X3PIO_OK;
-    }
-    const void *const in_data[3] = {from->x.data, from->y.data, from->z.data};
-    const x3pio_layout *const in_layout[3] = {&from->x.layout, &from->y.layout,
-                                              &from->z.layout};
-    const void *const out_data[3] = {to->x.data, to->y.data, to->z.data};
-    const x3pio_layout *const out_layout[3] = {&to->x.layout, &to->y.layout,
-                                               &to->z.layout};
-    x3pio_matrix in[3];
-    x3pio_matrix out[3];
-    x3pio_matrix valid;
-    const bool has_valid = from->valid.data != NULL;
-    if (!points_bound(in, in_data, in_layout, points, false)
-        || !points_bound(out, out_data, out_layout, points, true)
-        || (has_valid
-            && (from->valid.layout.type != X3PIO_TYPE_UINT8
-                || !x3pio_matrix_init(&valid, from->valid.data,
-                                      &from->valid.layout, points, 1, false))))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    double view[3][BLOCK];
-    double moved[3][BLOCK];
+    double values[3][BLOCK];
     double mask[BLOCK];
-    for (size_t at = 0; at < points; at += BLOCK)
+    unsigned char flags[BLOCK];
+    const x3pio_points points = {{values[0], values[1], values[2]}, flags};
+    memset(flags, 1, n);
+    if (c->from_bound[3])
     {
-        const size_t n = points - at < BLOCK ? points - at : BLOCK;
-        /* The whole block is read before it is written, so the buffers of the
-         * result may be the ones of the points. */
-        for (size_t k = 0; k < 3; ++k)
-        {
-            x3pio_matrix_load(&in[k], at, view[k], n);
-        }
-        if (has_valid)
-        {
-            x3pio_matrix_load(&valid, at, mask, n);
-        }
+        x3pio_span_load(&c->src[3], at[0], at[1], at[2], mask, n);
         for (size_t i = 0; i < n; ++i)
         {
-            const double point[3] = {view[0][i], view[1][i], view[2][i]};
-            double result[3] = {NAN, NAN, NAN};
-            if (isfinite(point[0]) && isfinite(point[1]) && isfinite(point[2])
-                && (!has_valid || mask[i] != 0.0))
-            {
-                x3pio_transformation_to_global(transformation, point, result);
-            }
-            for (size_t k = 0; k < 3; ++k)
-            {
-                moved[k][i] = result[k];
-            }
-        }
-        for (size_t k = 0; k < 3; ++k)
-        {
-            if (x3pio_matrix_store(&out[k], at, moved[k], n) != X3PIO_OK)
-            {
-                return X3PIO_ERR_RANGE;
-            }
+            flags[i] = (unsigned char)(mask[i] != 0.0 ? 1 : 0);
         }
     }
-    return X3PIO_OK;
-}
-
-x3pio_status x3pio_suggest_increment_below(x3pio_type type,
-                                           const x3pio_layout *layout,
-                                           const void *z, size_t rows,
-                                           size_t columns, double level,
-                                           double *increment)
-{
-    if (layout == NULL || z == NULL || increment == NULL
-        || !metres_type(layout->type))
+    for (size_t k = 0; k < 3; ++k)
     {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    double lowest = INFINITY;
-    double highest = -INFINITY;
-    if (rows > 0 && columns > 0)
-    {
-        x3pio_matrix in;
-        if (!x3pio_matrix_init(&in, z, layout, columns, rows, false))
+        if (!c->from_bound[k])
         {
-            return X3PIO_ERR_ARGUMENT;
-        }
-        size_t total = 0;
-        if (!x3pio_multiply(rows, columns, &total))
-        {
-            return X3PIO_ERR_ARGUMENT;
-        }
-        double block[BLOCK];
-        for (size_t at = 0; at < total; at += BLOCK)
-        {
-            const size_t n = total - at < BLOCK ? total - at : BLOCK;
-            x3pio_matrix_load(&in, at, block, n);
             for (size_t i = 0; i < n; ++i)
             {
-                const double value = block[i];
-                if (isfinite(value))
-                {
-                    lowest = value < lowest ? value : lowest;
-                    highest = value > highest ? value : highest;
-                }
+                values[k][i] = NAN;
             }
+            continue;
         }
-    }
-    *increment = lowest <= highest ? x3pio_suggest_increment_for_range(
-                                         type, lowest - level, highest - level)
-                                   : 1.0;
-    return X3PIO_OK;
-}
-
-x3pio_status x3pio_suggest_increment(x3pio_type type,
-                                     const x3pio_layout *layout, const void *z,
-                                     size_t rows, size_t columns,
-                                     double *increment)
-{
-    return x3pio_suggest_increment_below(type, layout, z, rows, columns, 0.0,
-                                         increment);
-}
-
-x3pio_status x3pio_transformation_center(x3pio_transformation *transformation,
-                                         const x3pio_const_fields *points,
-                                         size_t count)
-{
-    if (transformation == NULL || points == NULL)
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    const x3pio_const_field *const fields[3] = {&points->x, &points->y,
-                                                &points->z};
-    const bool has_valid = points->valid.data != NULL;
-    bool is_bound[3] = {false, false, false};
-    bool any = false;
-    x3pio_matrix in[3];
-    x3pio_matrix valid;
-    for (size_t k = 0; k < 3; ++k)
-    {
-        is_bound[k] = fields[k]->data != NULL;
-        any = any || is_bound[k];
-        if (is_bound[k] && count != 0
-            && (!metres_type(fields[k]->layout.type)
-                || !x3pio_matrix_init(&in[k], fields[k]->data,
-                                      &fields[k]->layout, count, 1, false)))
-        {
-            return X3PIO_ERR_ARGUMENT;
-        }
-    }
-    if (!any
-        || (has_valid && count != 0
-            && (points->valid.layout.type != X3PIO_TYPE_UINT8
-                || !x3pio_matrix_init(&valid, points->valid.data,
-                                      &points->valid.layout, count, 1, false))))
-    {
-        return X3PIO_ERR_ARGUMENT;
-    }
-    double lowest[3] = {INFINITY, INFINITY, INFINITY};
-    double highest[3] = {-INFINITY, -INFINITY, -INFINITY};
-    double block[3][BLOCK];
-    double mask[BLOCK];
-    for (size_t at = 0; at < count; at += BLOCK)
-    {
-        const size_t n = count - at < BLOCK ? count - at : BLOCK;
-        for (size_t k = 0; k < 3; ++k)
-        {
-            if (is_bound[k])
-            {
-                x3pio_matrix_load(&in[k], at, block[k], n);
-            }
-        }
-        if (has_valid)
-        {
-            x3pio_matrix_load(&valid, at, mask, n);
-        }
+        x3pio_span_load(&c->src[k], at[0], at[1], at[2], values[k], n);
         for (size_t i = 0; i < n; ++i)
         {
-            bool measured = !has_valid || mask[i] != 0.0;
-            for (size_t k = 0; k < 3; ++k)
+            if (!isfinite(values[k][i]))
             {
-                measured = measured && (!is_bound[k] || isfinite(block[k][i]));
+                flags[i] = 0;
             }
-            for (size_t k = 0; measured && k < 3; ++k)
+        }
+    }
+    /* The numbers of the file need no detour through metres. */
+    if (from != X3PIO_STORED || to != X3PIO_STORED)
+    {
+        x3pio_points_to_view(info, t, from, c->derived, &points, n);
+        for (size_t j = 0; j < 3; ++j)
+        {
+            if (info->axes[j].incremental)
             {
-                if (is_bound[k])
+                x3pio_points_grid(info, j, first, values[j], n);
+            }
+        }
+        x3pio_points_from_view(info, t, to, c->to_bound, &points, n);
+    }
+    for (size_t k = 0; k < 3; ++k)
+    {
+        if (!c->to_bound[k])
+        {
+            continue;
+        }
+        const x3pio_status status =
+            x3pio_span_store(&c->dst[k], at[0], at[1], at[2], values[k], n);
+        if (status != X3PIO_OK)
+        {
+            return status;
+        }
+    }
+    if (c->to_bound[3])
+    {
+        for (size_t i = 0; i < n; ++i)
+        {
+            mask[i] = flags[i];
+        }
+        return x3pio_span_store(&c->dst[3], at[0], at[1], at[2], mask, n);
+    }
+    return X3PIO_OK;
+}
+
+static bool values_valid(x3pio_values values)
+{
+    return values == X3PIO_STORED || values == X3PIO_VIEW
+           || values == X3PIO_GLOBAL;
+}
+
+x3pio_status x3pio_convert(const x3pio_info *info, const x3pio_region *region,
+                           x3pio_values from, const x3pio_const_buffers *src,
+                           x3pio_values to, const x3pio_buffers *dst)
+{
+    const char *message = "";
+    if (info == NULL || src == NULL || dst == NULL || !values_valid(from)
+        || !values_valid(to) || !x3pio_info_check(info, true, &message))
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    x3pio_region box = {{0, 0, 0},
+                        {info->size[0], info->size[1], info->size[2]}};
+    if (region != NULL)
+    {
+        box = *region;
+        for (size_t d = 0; d < 3; ++d)
+        {
+            if (box.count[d] == 0 || box.first[d] > info->size[d]
+                || box.count[d] > info->size[d] - box.first[d])
+            {
+                return X3PIO_ERR_ARGUMENT;
+            }
+        }
+    }
+    const x3pio_transformation t = x3pio_snapped(&info->transformation);
+    call c;
+    if (!bind(info, from, src, to, dst, box.count, &c)
+        || !sources_complete(info, &t, from, to, &c))
+    {
+        return X3PIO_ERR_ARGUMENT;
+    }
+    for (size_t k = 0; k < box.count[2]; ++k)
+    {
+        for (size_t j = 0; j < box.count[1]; ++j)
+        {
+            const size_t row =
+                ((box.first[2] + k) * info->size[1] + box.first[1] + j)
+                    * info->size[0]
+                + box.first[0];
+            for (size_t i = 0; i < box.count[0]; i += BLOCK)
+            {
+                const size_t n =
+                    box.count[0] - i < BLOCK ? box.count[0] - i : BLOCK;
+                const size_t at[3] = {i, j, k};
+                const x3pio_status status =
+                    convert_run(info, &t, from, to, &c, at, row + i, n);
+                if (status != X3PIO_OK)
                 {
-                    lowest[k] =
-                        block[k][i] < lowest[k] ? block[k][i] : lowest[k];
-                    highest[k] =
-                        block[k][i] > highest[k] ? block[k][i] : highest[k];
+                    return status;
                 }
             }
         }
     }
-    for (size_t k = 0; k < 3; ++k)
-    {
-        if (is_bound[k] && lowest[k] <= highest[k])
-        {
-            /* Not the mean of the two, whose sum may overflow. */
-            transformation->offset[k] = 0.5 * lowest[k] + 0.5 * highest[k];
-        }
-    }
     return X3PIO_OK;
+}
+
+double x3pio_suggest_increment(x3pio_type type, double lowest, double highest)
+{
+    double range = 0.0;
+    if (type == X3PIO_INT16)
+    {
+        range = 32767.0;
+    }
+    else if (type == X3PIO_INT32)
+    {
+        range = 2147483647.0;
+    }
+    else
+    {
+        return 1.0;
+    }
+    const double largest =
+        fabs(lowest) > fabs(highest) ? fabs(lowest) : fabs(highest);
+    const double step = largest / range;
+    return (step > 0.0 && isfinite(step)) ? step : 1.0;
 }

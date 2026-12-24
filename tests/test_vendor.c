@@ -75,30 +75,31 @@ static void test_reserved(void)
     CHECK(!x3pio_is_reserved_name("Main.xml"));
 }
 
-static void test_vendor_below(void)
+static void path_of(const char *uri, const char *host, const char *path)
 {
-    /* Whole segments, and the scheme does not count. */
-    CHECK(x3pio_vendor_below("http://a.b", "http://a.b/c/d.xml"));
-    CHECK(x3pio_vendor_below("https://a.b", "http://a.b/c/d.xml"));
-    CHECK(x3pio_vendor_below("a.b", "http://a.b/c/d.xml"));
-    CHECK(x3pio_vendor_below("http://a.b/c", "http://a.b/c/d.xml"));
-    CHECK(x3pio_vendor_below("http://a.b/c/", "http://a.b/c/d.xml"));
-    CHECK(x3pio_vendor_below("http://a.b/", "http://a.b/c"));
-    CHECK(x3pio_vendor_below("http://a.b/c/d.xml", "http://a.b/c/d.xml"));
-    CHECK(!x3pio_vendor_below("http://a.b/c", "http://a.b/cd/e"));
-    CHECK(!x3pio_vendor_below("http://a.b/c/d.xml", "http://a.b/c"));
-    CHECK(!x3pio_vendor_below("http://a.b", "http://a.bc/x"));
-    CHECK(!x3pio_vendor_below("http://x.y", "http://a.b/c"));
-    /* What is no URI of a domain name matches nothing. */
-    CHECK(!x3pio_vendor_below("http:///c", "http://a.b/c"));
-    CHECK(!x3pio_vendor_below("http://a..b", "http://a..b/c"));
-    CHECK(!x3pio_vendor_below("http://a.b/c//d", "http://a.b/c/d"));
-    CHECK(!x3pio_vendor_below("http://a.b/../c", "http://a.b/c"));
-    CHECK(!x3pio_vendor_below("http://a.b", "not a uri\\x"));
-    CHECK(x3pio_vendor_prefix_valid("http://a.b"));
-    CHECK(x3pio_vendor_prefix_valid("a.b/c/"));
-    CHECK(!x3pio_vendor_prefix_valid(""));
-    CHECK(!x3pio_vendor_prefix_valid("http://a.b/c?x"));
+    size_t host_end = 0;
+    const char *found = x3pio_vendor_path(uri, &host_end);
+    if (host == NULL)
+    {
+        CHECK(found == NULL);
+        return;
+    }
+    CHECK(found != NULL);
+    if (found != NULL)
+    {
+        CHECK(host_end == strlen(host) && memcmp(uri, host, host_end) == 0);
+        CHECK_STRING(found, path);
+    }
+}
+
+static void test_vendor_path(void)
+{
+    path_of("http://a.b/c/d.xml", "http://a.b", "c/d.xml");
+    path_of("a.b/c", "a.b", "c");
+    path_of("//a.b/c", "//a.b", "c");
+    path_of("http://a.b", NULL, NULL);
+    path_of("http://a.b/", NULL, NULL);
+    path_of("http:///c", NULL, NULL);
 }
 
 static void test_vendor_members(void)
@@ -191,7 +192,7 @@ int main(void)
     test_links();
     test_reserved();
     test_vendor_members();
-    test_vendor_below();
+    test_vendor_path();
     test_index();
     return finish_tests();
 }

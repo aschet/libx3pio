@@ -1,4 +1,3 @@
-#include <x3pio/file.h>
 #include <x3pio/x3pio.h>
 
 #include <math.h>
@@ -22,7 +21,7 @@ static int write_cloud(const char *path)
     {
         COUNT = 1000
     };
-    point points[COUNT];
+    static point points[COUNT];
     for (size_t i = 0; i < COUNT; ++i)
     {
         const double angle = 0.05 * (double)i;
@@ -31,40 +30,34 @@ static int write_cloud(const char *path)
                     (float)(1e-3 * sin(angle) * (1.0 + 0.002 * (double)i)),
                     (float)(1e-6 * (double)i), (unsigned char)(i & 0xFF)};
     }
-    x3pio_document *document = NULL;
-    x3pio_document_create(&document);
-    x3pio_document_set_feature_point_cloud(document, COUNT, X3PIO_TYPE_FLOAT,
-                                           1.0);
-    x3pio_document_set_software_metadata(document, "points", "1.0");
+    const x3pio_info info = x3pio_point_cloud(COUNT, X3PIO_FLOAT);
+    /* The coordinates are members of the structure: the stride along u is the
+     * size of the structure. A list of points is written in any number of
+     * parts. */
+    const ptrdiff_t stride = sizeof(point);
+    const x3pio_const_buffers from = {
+        .x = {&points[0].x, X3PIO_FLOAT, {stride}},
+        .y = {&points[0].y, X3PIO_FLOAT, {stride}},
+        .z = {&points[0].z, X3PIO_FLOAT, {stride}}};
     x3pio_writer *writer = NULL;
-    x3pio_writer_create(&writer);
-    x3pio_status status = x3pio_create_file(writer, path, document);
-    if (status == X3PIO_OK)
+    const char *message = NULL;
+    x3pio_status status =
+        x3pio_create_file(path, &info, NULL, &writer, &message);
+    if (status != X3PIO_OK)
     {
-        /* The coordinates are members of the structure: the element stride is
-         * the size of the structure. A list of points is written in any number
-         * of parts. */
-        x3pio_const_fields from;
-        x3pio_const_fields_init(&from);
-        const ptrdiff_t stride = sizeof(point);
-        from.x = (x3pio_const_field){
-            &points[0].x, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-        from.y = (x3pio_const_field){
-            &points[0].y, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-        from.z = (x3pio_const_field){
-            &points[0].z, x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-        status = x3pio_write_points(writer, &from, COUNT);
+        fprintf(stderr, "%s\n", message);
+        return EXIT_FAILURE;
     }
+    status = x3pio_write(writer, X3PIO_VIEW, &from, COUNT);
     if (status == X3PIO_OK)
     {
-        status = x3pio_end_file(writer);
+        status = x3pio_finish(writer);
     }
     if (status != X3PIO_OK)
     {
-        fprintf(stderr, "%s\n", x3pio_writer_error_message(writer));
+        fprintf(stderr, "%s\n", x3pio_writer_message(writer));
     }
-    x3pio_writer_free(writer);
-    x3pio_document_free(document);
+    x3pio_writer_close(writer);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
@@ -72,8 +65,7 @@ static int write_cloud(const char *path)
  * surface: the program does not need to know. A grid has no stored x and y, and
  * the reader gives them from the place of the point. The points come in pieces
  * that fit an array of the program, so a cloud of any size needs the memory of
- * one piece. A list takes any number of points in a piece; a matrix is read in
- * whole runs along u of size_x points, which must fit the array. */
+ * one piece. */
 static int read_points(const char *path)
 {
     enum
@@ -81,47 +73,42 @@ static int read_points(const char *path)
         PIECE = 256
     };
     point piece[PIECE];
-    x3pio_reader *reader = NULL;
-    x3pio_reader_create(&reader);
-    x3pio_status status = x3pio_open_file(reader, path);
+    const ptrdiff_t stride = sizeof(point);
+    const x3pio_buffers into = {.x = {&piece[0].x, X3PIO_FLOAT, {stride}},
+                                .y = {&piece[0].y, X3PIO_FLOAT, {stride}},
+                                .z = {&piece[0].z, X3PIO_FLOAT, {stride}}};
     size_t count = 0;
     size_t measured = 0;
     point last = {0, 0, 0, 0};
-    if (status == X3PIO_OK)
+    x3pio_reader *reader = NULL;
+    const char *message = NULL;
+    x3pio_status status = x3pio_open_file(path, NULL, &reader, &message);
+    if (status != X3PIO_OK)
     {
-        const x3pio_document *document = x3pio_reader_document(reader);
-        const x3pio_dimensions size = x3pio_document_dimensions(document);
-        const size_t total = x3pio_document_point_count(document);
-        /* A matrix is read in whole runs along u of size_x points, a list in
-         * any number of points. */
-        const size_t run = size.list ? 1 : size.size_x;
-        const size_t points_per_piece = PIECE / run * run;
-        if (points_per_piece == 0)
+        fprintf(stderr, "%s\n", message);
+        return EXIT_FAILURE;
+    }
+    const x3pio_info *info = x3pio_reader_info(reader);
+    /* A part of a row of the matrix; a point cloud is one row. */
+    x3pio_region region = {{0, 0, 0}, {0, 1, 1}};
+    for (size_t row = 0;
+         status == X3PIO_OK && row < info->size[1] * info->size[2]; ++row)
+    {
+        region.first[1] = row % info->size[1];
+        region.first[2] = row / info->size[1];
+        for (size_t u = 0; status == X3PIO_OK && u < info->size[0];
+             u += region.count[0])
         {
-            status = X3PIO_ERR_ARGUMENT;
-        }
-        x3pio_fields into;
-        x3pio_fields_init(&into);
-        const ptrdiff_t stride = sizeof(point);
-        into.x = (x3pio_field){&piece[0].x,
-                               x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-        into.y = (x3pio_field){&piece[0].y,
-                               x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-        into.z = (x3pio_field){&piece[0].z,
-                               x3pio_layout_strided(X3PIO_TYPE_FLOAT, stride)};
-        for (size_t first = 0; status == X3PIO_OK && first < total;
-             first += points_per_piece)
-        {
-            const size_t n = total - first < points_per_piece
-                                 ? total - first
-                                 : points_per_piece;
-            status = x3pio_read_points(reader, &into, n);
-            for (size_t i = 0; status == X3PIO_OK && i < n; ++i)
+            region.first[0] = u;
+            region.count[0] =
+                info->size[0] - u < PIECE ? info->size[0] - u : PIECE;
+            status = x3pio_read(reader, X3PIO_VIEW, &region, &into);
+            for (size_t i = 0; status == X3PIO_OK && i < region.count[0]; ++i)
             {
                 measured += isnan(piece[i].z) ? 0U : 1U;
                 last = piece[i];
             }
-            count += n;
+            count += region.count[0];
         }
     }
     if (status == X3PIO_OK)
@@ -131,9 +118,9 @@ static int read_points(const char *path)
     }
     else
     {
-        fprintf(stderr, "%s\n", x3pio_reader_error_message(reader));
+        fprintf(stderr, "%s\n", x3pio_reader_message(reader));
     }
-    x3pio_reader_free(reader);
+    x3pio_reader_close(reader);
     return status == X3PIO_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 

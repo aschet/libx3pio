@@ -23,9 +23,8 @@
 #define X3PIO_X3PIO_H
 
 #include <x3pio/convert.h>
-#include <x3pio/document.h>
-#include <x3pio/layout.h>
 #include <x3pio/reader.h>
+#include <x3pio/transform.h>
 #include <x3pio/types.h>
 #include <x3pio/version.h>
 #include <x3pio/writer.h>

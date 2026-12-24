@@ -46,14 +46,14 @@ void x3pio_swap_bytes(void *values, size_t count, size_t width);
  *
  * @param[in,out] values The values.
  * @param count The number of values.
- * @param type The type of the values.
+ * @param width The width of a value in bytes.
  */
 static inline void x3pio_convert_byte_order(void *values, size_t count,
-                                            x3pio_type type)
+                                            size_t width)
 {
     if (!x3pio_host_is_little_endian())
     {
-        x3pio_swap_bytes(values, count, x3pio_type_size(type));
+        x3pio_swap_bytes(values, count, width);
     }
 }
 
@@ -64,7 +64,7 @@ static inline uint16_t x3pio_load_u16(const unsigned char *p)
 {
     uint16_t value;
     memcpy(&value, p, sizeof value);
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_UINT16);
+    x3pio_convert_byte_order(&value, 1, 2);
     return value;
 }
 
@@ -73,7 +73,7 @@ static inline uint32_t x3pio_load_u32(const unsigned char *p)
 {
     uint32_t value;
     memcpy(&value, p, sizeof value);
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_UINT32);
+    x3pio_convert_byte_order(&value, 1, 4);
     return value;
 }
 
@@ -82,7 +82,7 @@ static inline float x3pio_load_float(const unsigned char *p)
 {
     float value;
     memcpy(&value, p, sizeof value);
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_FLOAT);
+    x3pio_convert_byte_order(&value, 1, 4);
     return value;
 }
 
@@ -91,35 +91,35 @@ static inline double x3pio_load_double(const unsigned char *p)
 {
     double value;
     memcpy(&value, p, sizeof value);
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_DOUBLE);
+    x3pio_convert_byte_order(&value, 1, 8);
     return value;
 }
 
 /** Writes a 16-bit integer as little-endian bytes. */
 static inline void x3pio_store_u16(unsigned char *p, uint16_t value)
 {
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_UINT16);
+    x3pio_convert_byte_order(&value, 1, 2);
     memcpy(p, &value, sizeof value);
 }
 
 /** Writes a 32-bit integer as little-endian bytes. */
 static inline void x3pio_store_u32(unsigned char *p, uint32_t value)
 {
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_UINT32);
+    x3pio_convert_byte_order(&value, 1, 4);
     memcpy(p, &value, sizeof value);
 }
 
 /** Writes a single precision number as little-endian bytes. */
 static inline void x3pio_store_float(unsigned char *p, float value)
 {
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_FLOAT);
+    x3pio_convert_byte_order(&value, 1, 4);
     memcpy(p, &value, sizeof value);
 }
 
 /** Writes a double precision number as little-endian bytes. */
 static inline void x3pio_store_double(unsigned char *p, double value)
 {
-    x3pio_convert_byte_order(&value, 1, X3PIO_TYPE_DOUBLE);
+    x3pio_convert_byte_order(&value, 1, 8);
     memcpy(p, &value, sizeof value);
 }
 
